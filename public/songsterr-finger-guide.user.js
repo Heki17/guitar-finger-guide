@@ -1,0 +1,1764 @@
+// ==UserScript==
+// @name         Songsterr Finger Guide (iPad / PC)
+// @namespace    https://guitar-finger-guide.vercel.app/
+// @version      0.1.0
+// @description  Songsterr のタブ譜に初心者向けの押さえる指ガイド・ミュートガイド（親指/指の腹/P.M./ブラッシング）を重ねて表示します。
+// @author       Finger Guide
+// @match        https://www.songsterr.com/*
+// @match        https://songsterr.com/*
+// @grant        none
+// @run-at       document-idle
+// @downloadURL  https://guitar-finger-guide.vercel.app/songsterr-finger-guide.user.js
+// @updateURL    https://guitar-finger-guide.vercel.app/songsterr-finger-guide.user.js
+// ==/UserScript==
+
+(function() {
+  "use strict";
+  const STANDARD_GUITAR_TUNING = [64, 59, 55, 50, 45, 40];
+  const DROP_D_TUNING = [64, 59, 55, 50, 45, 38];
+  const HALF_STEP_DOWN_TUNING = [63, 58, 54, 49, 44, 39];
+  const STANDARD_BASS_TUNING = [43, 38, 33, 28];
+  const MAX_FRET = 24;
+  const CHORD_NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+  const CHORD_TEMPLATES = [
+    { suffix: "", intervals: [0, 4, 7] },
+    { suffix: "m", intervals: [0, 3, 7] },
+    { suffix: "7", intervals: [0, 4, 7, 10] },
+    { suffix: "m7", intervals: [0, 3, 7, 10] },
+    { suffix: "maj7", intervals: [0, 4, 7, 11] },
+    { suffix: "sus4", intervals: [0, 5, 7] },
+    { suffix: "sus2", intervals: [0, 2, 7] },
+    { suffix: "add9", intervals: [0, 2, 4, 7] },
+    { suffix: "6", intervals: [0, 4, 7, 9] },
+    { suffix: "m6", intervals: [0, 3, 7, 9] },
+    { suffix: "dim", intervals: [0, 3, 6] },
+    { suffix: "aug", intervals: [0, 4, 8] },
+    { suffix: "m7b5", intervals: [0, 3, 6, 10] },
+    { suffix: "7sus4", intervals: [0, 5, 7, 10] },
+    { suffix: "5", intervals: [0, 7] },
+    { suffix: "", intervals: [0, 4] },
+    { suffix: "m", intervals: [0, 3] },
+    { suffix: "7", intervals: [0, 4, 10] }
+  ];
+  function frettedNotesOf(beat) {
+    if (beat.isRest) return [];
+    return beat.notes.filter((n) => n.fret > 0 && !n.isDead);
+  }
+  function fingerSimpleBeat(beat, p, stringCount) {
+    const all = beat.isRest ? [] : beat.notes.filter((n) => n.fret >= 0 || n.isDead);
+    const result = [];
+    const hasPalmMute = all.some((n) => n.isPalmMute);
+    const isAllDead = all.length > 0 && all.every((n) => n.isDead);
+    for (const n of all) {
+      if (n.isDead) {
+        result.push({
+          stringIndex: n.stringIndex,
+          fret: Math.max(0, n.fret),
+          finger: -1,
+          fromScore: false,
+          sustained: false,
+          isDead: true,
+          isPalmMute: !!n.isPalmMute
+        });
+      } else if (n.fret === 0) {
+        result.push({
+          stringIndex: n.stringIndex,
+          fret: 0,
+          finger: 0,
+          fromScore: false,
+          sustained: !!n.isTieDestination,
+          isDead: false,
+          isPalmMute: !!n.isPalmMute
+        });
+      }
+    }
+    const fretted = frettedNotesOf(beat).sort((a, b) => a.fret - b.fret || b.stringIndex - a.stringIndex);
+    let barre = null;
+    if (fretted.length > 0) {
+      const minFret = fretted[0].fret;
+      const atMin = fretted.filter((n) => n.fret === minFret);
+      const minIdx = Math.min(...atMin.map((n) => n.stringIndex));
+      const maxIdx = Math.max(...atMin.map((n) => n.stringIndex));
+      const higherBetween = fretted.some(
+        (n) => n.fret > minFret && n.stringIndex > minIdx && n.stringIndex < maxIdx
+      );
+      const isBarre = atMin.length >= 2 && (higherBetween || fretted.length > 4);
+      const assigned = /* @__PURE__ */ new Map();
+      if (isBarre) {
+        barre = {
+          fret: minFret,
+          fromString: minIdx,
+          toString: maxIdx
+        };
+        atMin.forEach((n) => assigned.set(n, 1));
+        let last = 1;
+        for (const n of fretted) {
+          if (assigned.has(n)) continue;
+          const desired = Math.min(4, Math.max(2, n.fret - minFret + 1));
+          const f = Math.min(4, Math.max(desired, last + 1));
+          assigned.set(n, f);
+          last = f;
+        }
+      } else {
+        let last = 0;
+        let lastFret = -1;
+        for (const n of fretted) {
+          const desired = Math.min(4, Math.max(1, n.fret - p + 1));
+          let f = Math.max(desired, last + 1);
+          if (f > 4) f = n.fret === lastFret ? last : 4;
+          assigned.set(n, f);
+          last = f;
+          lastFret = n.fret;
+        }
+      }
+      for (const n of fretted) {
+        const scoreFinger = n.scoreFinger ?? 0;
+        const fromScore = scoreFinger >= 1 && scoreFinger <= 4;
+        result.push({
+          stringIndex: n.stringIndex,
+          fret: n.fret,
+          finger: fromScore ? scoreFinger : assigned.get(n),
+          fromScore,
+          sustained: !!n.isTieDestination,
+          isDead: false,
+          isPalmMute: !!n.isPalmMute
+        });
+      }
+    }
+    if (all.length >= 2) {
+      const playedStrings = new Set(result.map((r) => r.stringIndex));
+      for (let s = 0; s < stringCount; s++) {
+        if (!playedStrings.has(s)) {
+          result.push({
+            stringIndex: s,
+            fret: 0,
+            finger: -1,
+            fromScore: false,
+            sustained: false,
+            isDead: false,
+            isPalmMute: false
+          });
+        }
+      }
+    }
+    return { notes: result, barre, position: p, stringCount, hasPalmMute, isAllDead };
+  }
+  function positionCandidates(notes) {
+    const frets = notes.map((n) => n.fret);
+    const min = Math.min(...frets);
+    const max = Math.max(...frets);
+    if (max - min > 3) return [min];
+    const out = [];
+    for (let p = Math.max(1, max - 3); p <= min; p++) out.push(p);
+    return out;
+  }
+  function solveSimplePositions(beats) {
+    const indexed = beats.map((b, idx) => ({ idx, notes: frettedNotesOf(b) })).filter((x) => x.notes.length > 0);
+    const result = new Array(beats.length).fill(1);
+    if (indexed.length === 0) return result;
+    const N = MAX_FRET + 1;
+    let cost = new Array(N).fill(Infinity);
+    const back = [];
+    const localCost = (p2, notes) => 0.15 * (Math.min(...notes.map((n) => n.fret)) - p2);
+    for (const p2 of positionCandidates(indexed[0].notes)) {
+      if (p2 >= 0 && p2 < N) cost[p2] = localCost(p2, indexed[0].notes);
+    }
+    back.push(new Int8Array(N).fill(-1));
+    for (let i = 1; i < indexed.length; i++) {
+      const next = new Array(N).fill(Infinity);
+      const bk = new Int8Array(N).fill(-1);
+      for (const p2 of positionCandidates(indexed[i].notes)) {
+        if (p2 < 0 || p2 >= N) continue;
+        for (let q = 0; q < N; q++) {
+          if (cost[q] === Infinity) continue;
+          const move = Math.abs(p2 - q);
+          const c = cost[q] + move + (move > 0 ? 0.5 : 0) + localCost(p2, indexed[i].notes);
+          if (c < next[p2]) {
+            next[p2] = c;
+            bk[p2] = q;
+          }
+        }
+      }
+      cost = next;
+      back.push(bk);
+    }
+    let bestP = 1;
+    let bestCost = Infinity;
+    for (let q = 0; q < N; q++) {
+      if (cost[q] < bestCost) {
+        bestCost = cost[q];
+        bestP = q;
+      }
+    }
+    const solvedMap = /* @__PURE__ */ new Map();
+    let p = bestP;
+    for (let i = indexed.length - 1; i >= 0; i--) {
+      solvedMap.set(indexed[i].idx, p >= 1 ? p : 1);
+      p = back[i][p];
+    }
+    let lastP = 1;
+    for (let i = 0; i < beats.length; i++) {
+      const sp = solvedMap.get(i);
+      if (sp !== void 0) lastP = sp;
+      result[i] = lastP;
+    }
+    return result;
+  }
+  function guessChordName(beat, tuning) {
+    if (!beat || beat.isRest) return null;
+    if (beat.chordLabel) return beat.chordLabel;
+    const notes = beat.notes.filter((n) => !n.isDead && n.fret >= 0 && n.stringIndex >= 0 && n.stringIndex < tuning.length);
+    if (notes.length < 2) return null;
+    const pitches = notes.map((n) => tuning[n.stringIndex] + n.fret).sort((a, b) => a - b);
+    const pcs = [...new Set(pitches.map((p) => p % 12))];
+    if (pcs.length < 2) return null;
+    const bass = pitches[0] % 12;
+    const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+    const roots = [bass, ...pcs.filter((p) => p !== bass)];
+    for (const t of CHORD_TEMPLATES) {
+      for (const root of roots) {
+        const rel = pcs.map((p) => (p - root + 12) % 12);
+        if (sameSet(rel, t.intervals)) {
+          const name = CHORD_NOTE_NAMES[root] + t.suffix;
+          return root === bass ? name : `${name}/${CHORD_NOTE_NAMES[bass]}`;
+        }
+      }
+    }
+    return null;
+  }
+  function analyzeSimpleMuteGuide(fingering, beat, tuning) {
+    if (!fingering || !beat || beat.isRest) {
+      return {
+        hasMutedStrings: false,
+        isPalmMute: false,
+        isAllDead: false,
+        stringAdvices: [],
+        summary: beat?.isRest ? "休符です。左手を軽く弦に乗せて全弦を消音しましょう。" : "演奏指示を待機中…"
+      };
+    }
+    const stringCount = fingering.stringCount || tuning.length || 6;
+    const notes = fingering.notes;
+    const mutedNotes = notes.filter((n) => n.finger === -1);
+    const soundingNotes = notes.filter((n) => n.finger >= 0);
+    const isPalmMute = beat.notes.some((n) => n.isPalmMute) || !!fingering.hasPalmMute;
+    const isAllDead = beat.notes.length > 0 && beat.notes.every((n) => n.isDead) && soundingNotes.length === 0;
+    if (isAllDead) {
+      const stringAdvices2 = Array.from({ length: stringCount }, (_, i) => ({
+        stringIndex: i,
+        stringNumber: i + 1,
+        method: "brushing",
+        badge: "ブラッシング",
+        shortAdvice: "弦を浮かせたまま触れる",
+        detailAdvice: "フレットを押さえ込まず、指を軽く弦全体に乗せてチャカチャカとリズムを刻みます。"
+      }));
+      return {
+        hasMutedStrings: true,
+        isPalmMute: false,
+        isAllDead: true,
+        stringAdvices: stringAdvices2,
+        summary: "【左手ブラッシング】弦全体に指を軽く触れたままストローク（チャカ音）"
+      };
+    }
+    const stringAdvices = [];
+    const soundingIndices = soundingNotes.map((n) => n.stringIndex);
+    const minSounding = soundingIndices.length > 0 ? Math.min(...soundingIndices) : -1;
+    const maxSounding = soundingIndices.length > 0 ? Math.max(...soundingIndices) : -1;
+    const indexFingerNote = soundingNotes.find((n) => n.finger === 1);
+    const lowestSoundingNote = soundingNotes.find((n) => n.stringIndex === maxSounding);
+    for (const n of mutedNotes) {
+      const sIdx = n.stringIndex;
+      const strNum = sIdx + 1;
+      if (sIdx === stringCount - 1) {
+        if (lowestSoundingNote && lowestSoundingNote.finger === 3) {
+          stringAdvices.push({
+            stringIndex: sIdx,
+            stringNumber: strNum,
+            method: "thumb",
+            badge: "親指(T) / 薬指先",
+            shortAdvice: "親指または薬指の先端で触れる",
+            detailAdvice: `${strNum}弦は親指を上から回して触れるか、隣の弦を押さえる薬指の先を軽く当てて消音します。`
+          });
+        } else {
+          stringAdvices.push({
+            stringIndex: sIdx,
+            stringNumber: strNum,
+            method: "thumb",
+            badge: "親指(T)",
+            shortAdvice: "親指で上から触れる",
+            detailAdvice: `親指をネックの上から軽く${strNum}弦に乗せて消音します。`
+          });
+        }
+      } else if (sIdx === stringCount - 2 && sIdx > maxSounding) {
+        stringAdvices.push({
+          stringIndex: sIdx,
+          stringNumber: strNum,
+          method: "thumb",
+          badge: "親指(T)",
+          shortAdvice: "親指で触れるか弾かない",
+          detailAdvice: `${strNum}弦は親指の先端で軽く触れるか、高音側の弦を狙ってピッキングします。`
+        });
+      } else if (sIdx === stringCount - 2 && maxSounding === stringCount - 1) {
+        stringAdvices.push({
+          stringIndex: sIdx,
+          stringNumber: strNum,
+          method: "pad",
+          badge: "指の腹",
+          shortAdvice: `${stringCount}弦を押さえる指の腹で触れる`,
+          detailAdvice: `${stringCount}弦を押さえている指の腹を少し寝かせて${strNum}弦に触れ、消音します。`
+        });
+      } else if (sIdx > minSounding && sIdx < maxSounding) {
+        stringAdvices.push({
+          stringIndex: sIdx,
+          stringNumber: strNum,
+          method: "pad",
+          badge: "指の腹",
+          shortAdvice: "低音弦側の指の腹で触れる",
+          detailAdvice: `低音側の弦を押さえている指の腹を寝かせて${strNum}弦に触れさせ、雑音をカットします。`
+        });
+      } else if (sIdx < minSounding) {
+        if (indexFingerNote) {
+          stringAdvices.push({
+            stringIndex: sIdx,
+            stringNumber: strNum,
+            method: "pad",
+            badge: "人差し指の腹",
+            shortAdvice: "人差し指を寝かせて触れる",
+            detailAdvice: `人差し指の腹を自然に寝かせて${strNum}弦に軽く触れておきます。`
+          });
+        } else {
+          stringAdvices.push({
+            stringIndex: sIdx,
+            stringNumber: strNum,
+            method: "pad",
+            badge: "指の腹",
+            shortAdvice: "空いている指の腹で触れる",
+            detailAdvice: `${strNum}弦には指の腹を軽く添えて、不要な共鳴を防ぎます。`
+          });
+        }
+      } else {
+        stringAdvices.push({
+          stringIndex: sIdx,
+          stringNumber: strNum,
+          method: "general",
+          badge: "✕ 消音",
+          shortAdvice: "近接する指で触れて消音",
+          detailAdvice: `${strNum}弦は近くの指の側面や腹で軽く触れて消音してください。`
+        });
+      }
+    }
+    let summary = "";
+    if (isPalmMute) {
+      summary = "【P.M. 右手ミュート】右手のひらの付け根をブリッジ付近に乗せてピッキング";
+    } else if (stringAdvices.length > 0) {
+      const badges = stringAdvices.map((a) => `${a.stringNumber}弦(${a.badge})`).join("、");
+      summary = `【ミュート】${badges} を消音して音の濁りを防ぎます`;
+    } else {
+      summary = "【全弦発音】ミュートなし。押さえた弦や開放弦をきれいに響かせましょう。";
+    }
+    return {
+      hasMutedStrings: stringAdvices.length > 0,
+      isPalmMute,
+      isAllDead,
+      stringAdvices,
+      summary
+    };
+  }
+  const FINGER_COLORS = {
+    1: "#3b82f6",
+    // 人差し指
+    2: "#22c55e",
+    // 中指
+    3: "#f59e0b",
+    // 薬指
+    4: "#ef4444"
+    // 小指
+  };
+  const FINGER_NAMES = {
+    1: "人差し指",
+    2: "中指",
+    3: "薬指",
+    4: "小指"
+  };
+  const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const INLAYS = [3, 5, 7, 9, 15, 17, 19, 21];
+  const TOP = 26;
+  const FRET_W = 76;
+  const STRING_GAP = 30;
+  const DOT_R = 12;
+  const HEAD_X = 56;
+  const HEAD_W = 46;
+  const HEAD_CENTER_X = HEAD_X + HEAD_W / 2;
+  const NUT_X = HEAD_X + HEAD_W;
+  const NUT_W = 8;
+  const FRET_START_X = NUT_X + NUT_W;
+  function escapeXml(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function renderFretboardSvg({
+    current,
+    next,
+    showNext,
+    tuning,
+    muteInfo
+  }) {
+    const stringCount = tuning.length || 6;
+    const frets = [...current?.notes ?? [], ...showNext ? next?.notes ?? [] : []].filter((n) => n.fret > 0).map((n) => n.fret);
+    const minF = frets.length ? Math.min(...frets) : 1;
+    const maxF = frets.length ? Math.max(...frets) : 5;
+    const start = maxF <= 5 ? 1 : Math.max(1, minF - 1);
+    const count = Math.max(5, maxF - start + 1);
+    const boardWidth = count * FRET_W;
+    const totalSvgWidth = FRET_START_X + boardWidth + 24;
+    const boardH = (stringCount - 1) * STRING_GAP + 24;
+    const totalSvgHeight = TOP + boardH + 34;
+    const yOf = (s) => TOP + s * STRING_GAP;
+    const xOf = (fret) => fret <= 0 ? HEAD_CENTER_X : FRET_START_X + (fret - start + 0.5) * FRET_W;
+    const boardBottom = yOf(stringCount - 1);
+    const renderNote = (n, kind) => {
+      const y = yOf(n.stringIndex);
+      const x = xOf(n.fret);
+      const isNext = kind === "next";
+      const cls = isNext ? "is-next" : "is-current";
+      if (n.finger === -1) {
+        const advice = kind === "current" ? muteInfo?.stringAdvices.find((a) => a.stringIndex === n.stringIndex) : null;
+        const badgeText = advice ? advice.method === "thumb" ? "親指" : advice.method === "pad" ? "腹" : advice.method === "tip" ? "指先" : "" : "";
+        const pill = !isNext && badgeText ? `<g class="mute-hint-pill">
+              <rect x="${x - 14}" y="${y - DOT_R - 11}" width="28" height="12" rx="3" fill="#991b1b" stroke="#f87171" stroke-width="0.8"/>
+              <text x="${x}" y="${y - DOT_R - 2.5}" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="700" pointer-events="none">${escapeXml(badgeText)}</text>
+            </g>` : "";
+        return `<g class="${cls}">
+        <title>${escapeXml(advice?.detailAdvice ?? "この弦は弾かない(消音)")}</title>
+        <circle cx="${x}" cy="${y}" r="${isNext ? DOT_R + 1 : DOT_R}" fill="${isNext ? "none" : "#7f1d1d"}" stroke="#ef4444" stroke-width="${isNext ? 2 : 1.5}" ${isNext ? 'stroke-dasharray="3 3"' : ""}/>
+        <text x="${x}" y="${y + 4.5}" text-anchor="middle" fill="${isNext ? "#ef4444" : "#ffffff"}" font-size="13" font-weight="800" pointer-events="none">✕</text>
+        ${pill}
+      </g>`;
+      }
+      if (n.finger === 0) {
+        return `<g class="${cls}">
+        <circle cx="${x}" cy="${y}" r="${isNext ? DOT_R + 1 : DOT_R}" fill="${isNext ? "none" : "#0f172a"}" stroke="#38bdf8" stroke-width="${isNext ? 2 : 2.5}" ${isNext ? 'stroke-dasharray="3 3"' : ""}/>
+        <text x="${x}" y="${y + 4.5}" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="800" pointer-events="none">0</text>
+      </g>`;
+      }
+      const color = FINGER_COLORS[n.finger] ?? "#3b82f6";
+      const label = !isNext ? `<text x="${x}" y="${y + 4.5}" text-anchor="middle" class="finger-num">${n.finger}</text>` : `<text x="${x + DOT_R + 6}" y="${y - DOT_R + 2}" text-anchor="middle" class="finger-num-next" fill="${color}">${n.finger}</text>`;
+      return `<g class="${cls}">
+      <circle cx="${x}" cy="${y}" r="${isNext ? DOT_R + 2 : DOT_R}" fill="${isNext ? "none" : color}" stroke="${color}" stroke-width="${isNext ? 2 : 0}" ${isNext ? 'stroke-dasharray="4 3"' : ""} opacity="${n.sustained && !isNext ? 0.6 : 1}"/>
+      ${label}
+    </g>`;
+    };
+    const inlays = Array.from({ length: count }, (_, i) => start + i).map((f) => {
+      if (f % 12 === 0) {
+        return `<g>
+          <circle cx="${xOf(f)}" cy="${yOf(1.5)}" r="4.5" fill="#e5ded0" opacity="0.6"/>
+          <circle cx="${xOf(f)}" cy="${yOf(stringCount - 2.5)}" r="4.5" fill="#e5ded0" opacity="0.6"/>
+        </g>`;
+      }
+      if (INLAYS.includes(f)) {
+        return `<circle cx="${xOf(f)}" cy="${(TOP + boardBottom) / 2}" r="4.5" fill="#e5ded0" opacity="0.5"/>`;
+      }
+      return "";
+    }).join("");
+    const fretLines = Array.from({ length: count + 1 }, (_, i) => {
+      const fx = FRET_START_X + i * FRET_W;
+      return `<line x1="${fx}" x2="${fx}" y1="${TOP - 12}" y2="${TOP - 12 + boardH}" stroke="#a3a3a3" stroke-width="${i === 0 ? 3 : 2}"/>`;
+    }).join("");
+    const strings = Array.from({ length: stringCount }, (_, s) => {
+      const y = yOf(s);
+      const isMuted = !!current?.notes.some((n) => n.stringIndex === s && n.finger === -1) && !current?.notes.some((n) => n.stringIndex === s && n.finger >= 0);
+      const thickness = 1.2 + s / Math.max(1, stringCount - 1) * 2.2;
+      const stringColor = isMuted ? "#991b1b" : s < 3 ? "#e2e8f0" : "#cbd5e1";
+      const noteLabel = NOTE_NAMES[(tuning[s] ?? 0) % 12];
+      return `<g class="${isMuted ? "is-muted-string" : ""}">
+      <line x1="${HEAD_X}" x2="${FRET_START_X + boardWidth}" y1="${y}" y2="${y}" stroke="${stringColor}" stroke-width="${thickness}" ${isMuted ? 'stroke-dasharray="6 4"' : ""} opacity="${isMuted ? 0.65 : 1}"/>
+      <line x1="${HEAD_X}" x2="${FRET_START_X + boardWidth}" y1="${y + 1}" y2="${y + 1}" stroke="#000000" stroke-width="0.8" opacity="0.3"/>
+      <text x="${HEAD_X - 12}" y="${y + 4}" text-anchor="end" class="string-label">${s + 1} <tspan fill="${isMuted ? "#f87171" : "#64748b"}">${noteLabel}</tspan></text>
+    </g>`;
+    }).join("");
+    const fretLabels = Array.from({ length: count }, (_, i) => {
+      const f = start + i;
+      return `<text x="${xOf(f)}" y="${TOP + boardH + 16}" text-anchor="middle" class="fret-label">${f}</text>`;
+    }).join("");
+    const nextBarre = showNext && next?.barre ? `<rect x="${xOf(next.barre.fret) - DOT_R - 2}" y="${yOf(next.barre.fromString) - DOT_R - 2}" width="${(DOT_R + 2) * 2}" height="${yOf(next.barre.toString) - yOf(next.barre.fromString) + (DOT_R + 2) * 2}" rx="${DOT_R + 2}" fill="none" stroke="${FINGER_COLORS[1]}" stroke-width="2" stroke-dasharray="4 3"/>` : "";
+    const curBarre = current?.barre ? `<rect x="${xOf(current.barre.fret) - DOT_R}" y="${yOf(current.barre.fromString) - DOT_R}" width="${DOT_R * 2}" height="${yOf(current.barre.toString) - yOf(current.barre.fromString) + DOT_R * 2}" rx="${DOT_R}" fill="${FINGER_COLORS[1]}" opacity="0.88"/>` : "";
+    const nextNotes = showNext && next ? next.notes.map((n) => renderNote(n, "next")).join("") : "";
+    const curNotes = current ? current.notes.map((n) => renderNote(n, "current")).join("") : "";
+    const pmBadge = muteInfo?.isPalmMute ? `<g transform="translate(${Math.max(FRET_START_X + 20, FRET_START_X + boardWidth - 120)}, 4)">
+        <rect x="0" y="0" width="120" height="18" rx="9" fill="#78350f" stroke="#f59e0b" stroke-width="1.2"/>
+        <text x="60" y="13" text-anchor="middle" fill="#fef3c7" font-size="10" font-weight="800" pointer-events="none">🖐️ P.M. 右手ミュート</text>
+      </g>` : "";
+    const deadBadge = muteInfo?.isAllDead ? `<g transform="translate(${Math.max(FRET_START_X + 20, FRET_START_X + boardWidth - 130)}, 4)">
+        <rect x="0" y="0" width="130" height="18" rx="9" fill="#7f1d1d" stroke="#ef4444" stroke-width="1.2"/>
+        <text x="65" y="13" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" pointer-events="none">⚡ ブラッシング (全弦)</text>
+      </g>` : "";
+    return `<svg class="fretboard" viewBox="0 0 ${totalSvgWidth} ${totalSvgHeight}" preserveAspectRatio="xMidYMid meet">
+    <defs>
+      <linearGradient id="fgWood" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#2e1f17"/>
+        <stop offset="50%" stop-color="#3d2a1f"/>
+        <stop offset="100%" stop-color="#2e1f17"/>
+      </linearGradient>
+      <linearGradient id="fgHead" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#1e140f"/>
+        <stop offset="100%" stop-color="#2a1b14"/>
+      </linearGradient>
+    </defs>
+    <rect x="${HEAD_X}" y="${TOP - 12}" width="${HEAD_W}" height="${boardH}" rx="4" fill="url(#fgHead)" stroke="#4a3728" stroke-width="1"/>
+    <rect x="${FRET_START_X}" y="${TOP - 12}" width="${boardWidth}" height="${boardH}" fill="url(#fgWood)" stroke="#4a3728" stroke-width="1"/>
+    <rect x="${NUT_X}" y="${TOP - 12}" width="${NUT_W}" height="${boardH}" rx="2" fill="#eae3d2" stroke="#b8ac96" stroke-width="1"/>
+    <line x1="${HEAD_X}" x2="${FRET_START_X + boardWidth}" y1="${TOP - 12}" y2="${TOP - 12}" stroke="#c9bea9" stroke-width="2"/>
+    <line x1="${HEAD_X}" x2="${FRET_START_X + boardWidth}" y1="${TOP - 12 + boardH}" y2="${TOP - 12 + boardH}" stroke="#c9bea9" stroke-width="2"/>
+    ${inlays}
+    ${fretLines}
+    ${strings}
+    <text x="${HEAD_CENTER_X}" y="${TOP + boardH + 16}" text-anchor="middle" class="fret-label-zero">0</text>
+    ${fretLabels}
+    ${nextBarre}
+    ${nextNotes}
+    ${curBarre}
+    ${curNotes}
+    ${pmBadge}
+    ${deadBadge}
+  </svg>`;
+  }
+  const TUNING_PRESETS = {
+    std: { label: "Standard (E)", tuning: STANDARD_GUITAR_TUNING },
+    dropd: { label: "Drop D", tuning: DROP_D_TUNING },
+    eb: { label: "Half-Step (Eb)", tuning: HALF_STEP_DOWN_TUNING },
+    bass: { label: "Bass (4弦)", tuning: STANDARD_BASS_TUNING }
+  };
+  const DEMO_BEATS = [
+    {
+      label: "C (6弦親指ミュート)",
+      beat: {
+        chordLabel: "C",
+        notes: [
+          { stringIndex: 0, fret: 0 },
+          { stringIndex: 1, fret: 1 },
+          { stringIndex: 2, fret: 0 },
+          { stringIndex: 3, fret: 2 },
+          { stringIndex: 4, fret: 3 }
+        ]
+      }
+    },
+    {
+      label: "F (1F セーハ)",
+      beat: {
+        chordLabel: "F",
+        notes: [
+          { stringIndex: 0, fret: 1 },
+          { stringIndex: 1, fret: 1 },
+          { stringIndex: 2, fret: 2 },
+          { stringIndex: 3, fret: 3 },
+          { stringIndex: 4, fret: 3 },
+          { stringIndex: 5, fret: 1 }
+        ]
+      }
+    },
+    {
+      label: "E5 パワーコード (P.M.)",
+      beat: {
+        chordLabel: "E5",
+        notes: [
+          { stringIndex: 4, fret: 2, isPalmMute: true },
+          { stringIndex: 5, fret: 0, isPalmMute: true }
+        ]
+      }
+    },
+    {
+      label: "全弦ブラッシング",
+      beat: {
+        notes: [
+          { stringIndex: 0, fret: 0, isDead: true },
+          { stringIndex: 1, fret: 0, isDead: true },
+          { stringIndex: 2, fret: 0, isDead: true },
+          { stringIndex: 3, fret: 0, isDead: true },
+          { stringIndex: 4, fret: 0, isDead: true },
+          { stringIndex: 5, fret: 0, isDead: true }
+        ]
+      }
+    }
+  ];
+  const OVERLAY_CSS = `
+:host {
+  all: initial;
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', system-ui, sans-serif;
+  color: #e6e8ee;
+}
+* { box-sizing: border-box; }
+
+.dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147483640;
+  background: rgba(24, 27, 34, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-top: 1px solid #353c4c;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.55);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  color: #e6e8ee;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid #2c313f;
+  background: rgba(18, 20, 26, 0.85);
+}
+
+.brand {
+  font-weight: 800;
+  font-size: 13px;
+  color: #f5c518;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #262b36;
+  color: #9aa1b1;
+  border: 1px solid #394052;
+}
+.status-pill.tracking {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.45);
+}
+.status-pill.demo {
+  background: rgba(245, 197, 24, 0.16);
+  color: #fde68a;
+  border-color: rgba(245, 197, 24, 0.45);
+}
+
+.controls {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+button, select {
+  font-family: inherit;
+  font-size: 12px;
+  background: #272c38;
+  color: #e6e8ee;
+  border: 1px solid #3d4456;
+  border-radius: 7px;
+  padding: 5px 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:hover, select:hover { border-color: #7c8599; }
+button.on {
+  background: #f5c518;
+  color: #111;
+  border-color: #f5c518;
+  font-weight: 700;
+}
+
+.body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 10px;
+}
+.dock.compact .body {
+  padding: 4px 10px 6px;
+}
+
+.info {
+  width: 190px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.chord-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.tag {
+  font-size: 10px;
+  color: #9aa1b1;
+  border: 1px solid #3a4050;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.chord-now {
+  font-size: 28px;
+  font-weight: 800;
+  color: #f5c518;
+  line-height: 1.1;
+}
+.chord-next {
+  font-size: 16px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+.pos {
+  font-size: 12px;
+  color: #9aa1b1;
+}
+.pos b {
+  color: #fff;
+  font-size: 14px;
+}
+.barre-tag {
+  margin-left: 6px;
+  background: #3b82f6;
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  font-size: 11px;
+  color: #9aa1b1;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.legend-item i {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  opacity: 0.45;
+}
+.legend-item.active { color: #fff; }
+.legend-item.active i { opacity: 1; }
+
+.board {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+.fretboard {
+  width: 100%;
+  max-width: 680px;
+  max-height: 195px;
+}
+.dock.compact .fretboard {
+  max-height: 138px;
+}
+.fretboard .string-label { fill: #e6e8ee; font-size: 11px; font-weight: 600; font-family: monospace; }
+.fretboard .fret-label { fill: #9aa1b1; font-size: 12px; font-weight: 500; }
+.fretboard .fret-label-zero { fill: #38bdf8; font-size: 12px; font-weight: 700; }
+.fretboard .finger-num { fill: #fff; font-size: 14px; font-weight: 800; pointer-events: none; }
+.fretboard .finger-num-next { font-size: 11px; font-weight: 700; opacity: 0.85; pointer-events: none; }
+.fretboard .is-next { opacity: 0.8; }
+
+.mute-card {
+  width: 240px;
+  flex-shrink: 0;
+  background: #232733;
+  border: 1px solid #353b4d;
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+}
+.mute-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #343a4c;
+  padding-bottom: 4px;
+  font-weight: 700;
+  color: #f87171;
+}
+.badge-pm {
+  background: #78350f;
+  color: #fde68a;
+  border: 1px solid #d97706;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.badge-brush {
+  background: #7f1d1d;
+  color: #fecaca;
+  border: 1px solid #ef4444;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.mute-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+.mute-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+.mute-str {
+  font-weight: 800;
+  color: #f87171;
+  font-family: monospace;
+}
+.mute-tag {
+  background: #991b1b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.mute-txt {
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.mute-ok {
+  color: #86efac;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.mute-summary {
+  font-size: 10.5px;
+  color: #9aa1b1;
+  border-top: 1px dashed #3a4154;
+  padding-top: 4px;
+  line-height: 1.35;
+}
+
+.diag-panel {
+  padding: 8px 14px;
+  border-top: 1px solid #2f3545;
+  background: #14171f;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.fab {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 2147483640;
+  background: #f5c518;
+  color: #111;
+  border: none;
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-weight: 800;
+  font-size: 13px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* iPad 縦向き / 狭幅対応 */
+@media (max-width: 820px) {
+  .body {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .info {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .chord-now { font-size: 22px; }
+  .mute-card {
+    width: 100%;
+  }
+}
+`;
+  function esc(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  class OverlayUI {
+    constructor(initial, onSettingsChange) {
+      this.onSettingsChange = onSettingsChange;
+      this.settings = { ...initial };
+      this.host = document.createElement("div");
+      this.host.id = "sfg-overlay-host";
+      this.shadow = this.host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = OVERLAY_CSS;
+      this.shadow.appendChild(style);
+      this.rootEl = document.createElement("div");
+      this.shadow.appendChild(this.rootEl);
+      this.rootEl.addEventListener("click", (e) => this.handleClick(e));
+      this.rootEl.addEventListener("change", (e) => this.handleChange(e));
+      document.documentElement.appendChild(this.host);
+    }
+    onSettingsChange;
+    host;
+    shadow;
+    rootEl;
+    settings;
+    lastRenderKey = "";
+    lastSnapshot = null;
+    getSettings() {
+      return this.settings;
+    }
+    getPreferredTuning() {
+      return TUNING_PRESETS[this.settings.tuningKey].tuning;
+    }
+    update(snapshot, force = false) {
+      this.lastSnapshot = snapshot;
+      const tuning = this.getPreferredTuning();
+      const isDemo = this.settings.demoIndex >= 0;
+      let current = snapshot.current;
+      let next = snapshot.next;
+      let currentChord = snapshot.currentChord;
+      let nextChord = snapshot.nextChord;
+      let muteInfo = snapshot.muteInfo;
+      let effectiveTuning = tuning.length === snapshot.stringCount ? tuning : tuning.slice(0, snapshot.stringCount);
+      if (effectiveTuning.length < snapshot.stringCount) effectiveTuning = STANDARD_GUITAR_TUNING;
+      if (isDemo) {
+        const demo = DEMO_BEATS[this.settings.demoIndex % DEMO_BEATS.length];
+        const nextDemo = DEMO_BEATS[(this.settings.demoIndex + 1) % DEMO_BEATS.length];
+        effectiveTuning = STANDARD_GUITAR_TUNING;
+        current = fingerSimpleBeat(demo.beat, 1, 6);
+        next = fingerSimpleBeat(nextDemo.beat, 1, 6);
+        currentChord = guessChordName(demo.beat, effectiveTuning);
+        nextChord = guessChordName(nextDemo.beat, effectiveTuning);
+        muteInfo = analyzeSimpleMuteGuide(current, demo.beat, effectiveTuning);
+      }
+      const renderKey = JSON.stringify({
+        s: this.settings,
+        st: snapshot.status,
+        c: current,
+        n: this.settings.showNext ? next : null,
+        cc: currentChord,
+        nc: nextChord,
+        d: this.settings.showDiagnostics ? snapshot.diagnostics : null
+      });
+      if (!force && renderKey === this.lastRenderKey) return;
+      this.lastRenderKey = renderKey;
+      if (this.settings.minimized) {
+        this.rootEl.innerHTML = `<button class="fab" data-action="toggle-min">🎸 Finger Guide を開く</button>`;
+        return;
+      }
+      const statusBadge = isDemo ? `<span class="status-pill demo">🧪 テスト表示: ${esc(DEMO_BEATS[this.settings.demoIndex % DEMO_BEATS.length].label)}</span>` : snapshot.status === "tracking" ? `<span class="status-pill tracking">🟢 連動中 (${snapshot.diagnostics.beatCount}拍)</span>` : snapshot.status === "waiting-cursor" ? `<span class="status-pill">🟡 再生すると自動連動</span>` : `<span class="status-pill">⚪ タブ譜を検出待ち</span>`;
+      const usedFingers = new Set((current?.notes ?? []).map((n) => n.finger).filter((f) => f > 0));
+      const legendHtml = [1, 2, 3, 4].map(
+        (f) => `<span class="legend-item ${usedFingers.has(f) ? "active" : ""}"><i style="background:${FINGER_COLORS[f]}">${f}</i>${FINGER_NAMES[f]}</span>`
+      ).join("") + `<span class="legend-item"><i style="background:#0f172a;border:1.5px solid #38bdf8;color:#38bdf8">0</i>開放</span><span class="legend-item"><i style="background:#7f1d1d;border:1.5px solid #ef4444;color:#fff">✕</i>ミュート</span>`;
+      const fretboardHtml = renderFretboardSvg({
+        current,
+        next,
+        showNext: this.settings.showNext,
+        tuning: effectiveTuning,
+        muteInfo
+      });
+      const muteListHtml = muteInfo.stringAdvices.length > 0 ? `<ul class="mute-list">${muteInfo.stringAdvices.map(
+        (a) => `<li class="mute-item"><span class="mute-str">${a.stringNumber}弦</span><span class="mute-tag">${esc(a.badge)}</span><span class="mute-txt">${esc(a.shortAdvice)}</span></li>`
+      ).join("")}</ul>` : muteInfo.isPalmMute ? `<div class="mute-txt">右手の手のひら端をブリッジ付近に軽く当ててピッキングします。</div>` : `<div class="mute-ok">🟢 発音弦のみ。不要な共鳴がないよう鳴らしましょう。</div>`;
+      const muteCardHtml = this.settings.showMuteGuide ? `<div class="mute-card">
+          <div class="mute-head">
+            <span>🔇 ミュート指示</span>
+            ${muteInfo.isPalmMute ? '<span class="badge-pm">右手 P.M.</span>' : ""}
+            ${muteInfo.isAllDead ? '<span class="badge-brush">ブラッシング</span>' : ""}
+          </div>
+          ${muteListHtml}
+          <div class="mute-summary">${esc(muteInfo.summary)}</div>
+        </div>` : "";
+      const diag = snapshot.diagnostics;
+      const diagHtml = this.settings.showDiagnostics ? `<div class="diag-panel">
+          <span>SVG:${diag.svgCount}</span>
+          <span>Cursor:${diag.cursorFound ? `${diag.cursorStrategy} (x=${diag.cursorRect?.x}, h=${diag.cursorRect?.height})` : "未検出"}</span>
+          <span>Rows:${diag.rowCount}</span>
+          <span>Strings:${diag.stringCount}</span>
+          <span>Beats:${diag.beatCount} (idx=${diag.currentBeatIndex})</span>
+          <button data-action="copy-diag">📋 診断をコピー</button>
+          <button data-action="cycle-demo">${isDemo ? "▶ 実画面連動へ戻す" : "🧪 テストコード確認"}</button>
+          ${isDemo ? '<button data-action="next-demo">次のテスト ⏭</button>' : ""}
+        </div>` : "";
+      const tuningOptions = Object.keys(TUNING_PRESETS).map(
+        (k) => `<option value="${k}" ${this.settings.tuningKey === k ? "selected" : ""}>${esc(TUNING_PRESETS[k].label)}</option>`
+      ).join("");
+      this.rootEl.innerHTML = `
+      <div class="dock ${this.settings.compact ? "compact" : ""}">
+        <div class="bar">
+          <span class="brand">🎸 Finger Guide</span>
+          ${statusBadge}
+          <div class="controls">
+            <select data-action="tuning" aria-label="チューニング">${tuningOptions}</select>
+            <button class="${this.settings.showNext ? "on" : ""}" data-action="toggle-next">次の指</button>
+            <button class="${this.settings.showMuteGuide ? "on" : ""}" data-action="toggle-mute">🔇 ミュート</button>
+            <button class="${this.settings.compact ? "on" : ""}" data-action="toggle-compact">${this.settings.compact ? "標準サイズ" : "コンパクト"}</button>
+            <button class="${this.settings.showDiagnostics ? "on" : ""}" data-action="toggle-diag">🔧 診断</button>
+            <button data-action="toggle-min">▼ 隠す</button>
+          </div>
+        </div>
+        <div class="body">
+          <div class="info">
+            <div class="chord-row">
+              <span class="tag">今</span>
+              <span class="chord-now">${esc(currentChord ?? (muteInfo.isAllDead ? "✕" : current?.notes.length ? "単音" : "—"))}</span>
+            </div>
+            ${this.settings.showNext ? `<div class="chord-row"><span class="tag">次</span><span class="chord-next">${esc(nextChord ?? (next?.isAllDead ? "✕" : next?.notes.length ? "単音" : "—"))}</span></div>` : ""}
+            <div class="pos">
+              ポジション: <b>${current?.position ?? 1}</b>F
+              ${current?.barre ? `<span class="barre-tag">セーハ ${current.barre.fret}F</span>` : ""}
+            </div>
+            <div class="legend">${legendHtml}</div>
+          </div>
+          <div class="board">${fretboardHtml}</div>
+          ${muteCardHtml}
+        </div>
+        ${diagHtml}
+      </div>
+    `;
+    }
+    handleClick(e) {
+      const target = e.target?.closest("[data-action]");
+      if (!target) return;
+      const action = target.dataset.action;
+      if (action === "toggle-min") {
+        this.settings = { ...this.settings, minimized: !this.settings.minimized };
+      } else if (action === "toggle-next") {
+        this.settings = { ...this.settings, showNext: !this.settings.showNext };
+      } else if (action === "toggle-mute") {
+        this.settings = { ...this.settings, showMuteGuide: !this.settings.showMuteGuide };
+      } else if (action === "toggle-compact") {
+        this.settings = { ...this.settings, compact: !this.settings.compact };
+      } else if (action === "toggle-diag") {
+        this.settings = { ...this.settings, showDiagnostics: !this.settings.showDiagnostics };
+      } else if (action === "cycle-demo") {
+        this.settings = { ...this.settings, demoIndex: this.settings.demoIndex >= 0 ? -1 : 0 };
+      } else if (action === "next-demo") {
+        this.settings = { ...this.settings, demoIndex: (this.settings.demoIndex + 1) % DEMO_BEATS.length };
+      } else if (action === "copy-diag" && this.lastSnapshot) {
+        const payload = JSON.stringify(
+          { url: location.href, ua: navigator.userAgent, diag: this.lastSnapshot.diagnostics },
+          null,
+          2
+        );
+        navigator.clipboard?.writeText(payload).catch(() => {
+        });
+        target.textContent = "✅ コピー済み";
+        setTimeout(() => {
+          if (this.lastSnapshot) this.update(this.lastSnapshot, true);
+        }, 1200);
+        return;
+      } else {
+        return;
+      }
+      this.onSettingsChange(this.settings);
+      if (this.lastSnapshot) this.update(this.lastSnapshot, true);
+    }
+    handleChange(e) {
+      const target = e.target;
+      if (!target || target.dataset.action !== "tuning") return;
+      this.settings = {
+        ...this.settings,
+        tuningKey: target.value
+      };
+      this.onSettingsChange(this.settings);
+      if (this.lastSnapshot) this.update(this.lastSnapshot, true);
+    }
+    destroy() {
+      this.host.remove();
+    }
+  }
+  function isElementVisible(el) {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  }
+  function findActiveCursor() {
+    const strategies = [
+      {
+        name: "songsterr-use-playhead",
+        selector: 'use[href*="cursor-playhead"], use[xlink\\:href*="cursor-playhead"]',
+        maxWidth: 40
+      },
+      {
+        name: "songsterr-playhead-id",
+        selector: '[id*="cursor-playhead"], [data-testid*="playhead" i], [data-testid*="cursor" i]',
+        maxWidth: 48
+      },
+      {
+        name: "alphatab-or-generic-cursor",
+        selector: '.at-cursor-beat, [class*="playhead" i], [class*="cursor" i]',
+        maxWidth: 80
+      },
+      {
+        name: "svg-id-cursor",
+        selector: 'svg [id*="cursor" i]',
+        maxWidth: 80
+      }
+    ];
+    const vh = window.innerHeight;
+    let best = null;
+    for (let sIdx = 0; sIdx < strategies.length; sIdx++) {
+      const st = strategies[sIdx];
+      let nodes;
+      try {
+        nodes = document.querySelectorAll(st.selector);
+      } catch {
+        continue;
+      }
+      for (const el of Array.from(nodes)) {
+        if (el.closest("#sfg-overlay-host")) continue;
+        if (!isElementVisible(el)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height < 22 || rect.height > 460) continue;
+        if (rect.width > st.maxWidth) continue;
+        const inView = rect.bottom >= 0 && rect.top <= vh;
+        const centerY = (rect.top + rect.bottom) / 2;
+        const distFromMiddle = Math.abs(centerY - vh * 0.4);
+        const thinBonus = rect.width <= 12 ? 30 : 0;
+        const score = (10 - sIdx) * 100 + (inView ? 200 : 0) + thinBonus - distFromMiddle * 0.05;
+        if (!best || score > best.score) {
+          best = {
+            element: el,
+            x: rect.left + rect.width / 2,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+            strategy: st.name,
+            score
+          };
+        }
+      }
+      if (best && sIdx <= 1) break;
+    }
+    return best;
+  }
+  function extractHorizontalSegmentsFromPathD(d) {
+    const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g);
+    if (!tokens) return [];
+    const segments = [];
+    let cmd = "";
+    let i = 0;
+    let cx = 0;
+    let cy = 0;
+    const nextNum = () => {
+      const v = parseFloat(tokens[i++]);
+      return Number.isFinite(v) ? v : 0;
+    };
+    while (i < tokens.length) {
+      if (/^[a-zA-Z]$/.test(tokens[i])) {
+        cmd = tokens[i++];
+        if (cmd === "Z" || cmd === "z") continue;
+      }
+      switch (cmd) {
+        case "M":
+          cx = nextNum();
+          cy = nextNum();
+          cmd = "L";
+          break;
+        case "m":
+          cx += nextNum();
+          cy += nextNum();
+          cmd = "l";
+          break;
+        case "H": {
+          const nx = nextNum();
+          if (Math.abs(nx - cx) >= 24) {
+            segments.push({ x1: Math.min(cx, nx), x2: Math.max(cx, nx), y: cy });
+          }
+          cx = nx;
+          break;
+        }
+        case "h": {
+          const dx = nextNum();
+          const nx = cx + dx;
+          if (Math.abs(dx) >= 24) {
+            segments.push({ x1: Math.min(cx, nx), x2: Math.max(cx, nx), y: cy });
+          }
+          cx = nx;
+          break;
+        }
+        case "V":
+          cy = nextNum();
+          break;
+        case "v":
+          cy += nextNum();
+          break;
+        case "L": {
+          const nx = nextNum();
+          const ny = nextNum();
+          if (Math.abs(ny - cy) <= 1.2 && Math.abs(nx - cx) >= 24) {
+            segments.push({ x1: Math.min(cx, nx), x2: Math.max(cx, nx), y: (cy + ny) / 2 });
+          }
+          cx = nx;
+          cy = ny;
+          break;
+        }
+        case "l": {
+          const dx = nextNum();
+          const dy = nextNum();
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (Math.abs(dy) <= 1.2 && Math.abs(dx) >= 24) {
+            segments.push({ x1: Math.min(cx, nx), x2: Math.max(cx, nx), y: (cy + ny) / 2 });
+          }
+          cx = nx;
+          cy = ny;
+          break;
+        }
+        case "C":
+          i += 4;
+          cx = nextNum();
+          cy = nextNum();
+          break;
+        case "c":
+          i += 4;
+          cx += nextNum();
+          cy += nextNum();
+          break;
+        case "S":
+        case "Q":
+          i += 2;
+          cx = nextNum();
+          cy = nextNum();
+          break;
+        case "s":
+        case "q":
+          i += 2;
+          cx += nextNum();
+          cy += nextNum();
+          break;
+        case "T":
+          cx = nextNum();
+          cy = nextNum();
+          break;
+        case "t":
+          cx += nextNum();
+          cy += nextNum();
+          break;
+        case "A":
+          i += 5;
+          cx = nextNum();
+          cy = nextNum();
+          break;
+        case "a":
+          i += 5;
+          cx += nextNum();
+          cy += nextNum();
+          break;
+        default:
+          i++;
+          break;
+      }
+    }
+    return segments;
+  }
+  function collectHorizontalLineYs(svgs) {
+    const ys = [];
+    for (const svg of svgs) {
+      for (const line of Array.from(svg.querySelectorAll("line"))) {
+        const rect = line.getBoundingClientRect();
+        if (rect.width >= 35 && rect.height <= 3) {
+          ys.push(rect.top + rect.height / 2);
+        }
+      }
+      for (const r of Array.from(svg.querySelectorAll("rect"))) {
+        const rect = r.getBoundingClientRect();
+        if (rect.width >= 35 && rect.height > 0 && rect.height <= 2.8) {
+          ys.push(rect.top + rect.height / 2);
+        }
+      }
+      for (const p of Array.from(svg.querySelectorAll("path"))) {
+        const rect = p.getBoundingClientRect();
+        if (rect.width < 35) continue;
+        if (rect.height <= 3) {
+          ys.push(rect.top + rect.height / 2);
+          continue;
+        }
+        const d = p.getAttribute("d");
+        if (!d || d.length > 8e3) continue;
+        const segs = extractHorizontalSegmentsFromPathD(d);
+        if (segs.length === 0) continue;
+        const ctm = p.getScreenCTM();
+        if (ctm) {
+          for (const seg of segs) {
+            const sx1 = ctm.a * seg.x1 + ctm.c * seg.y + ctm.e;
+            const sx2 = ctm.a * seg.x2 + ctm.c * seg.y + ctm.e;
+            const sy = ctm.b * seg.x1 + ctm.d * seg.y + ctm.f;
+            if (Math.abs(sx2 - sx1) >= 35) {
+              ys.push(sy);
+            }
+          }
+        }
+      }
+    }
+    return ys;
+  }
+  function findEquallySpacedStaffGroups(rawYs) {
+    if (rawYs.length < 4) return [];
+    const sorted = [...rawYs].sort((a, b) => a - b);
+    const clustered = [];
+    for (const y of sorted) {
+      const last = clustered[clustered.length - 1];
+      if (last && Math.abs(y - last.y) <= 2.2) {
+        last.y = (last.y * last.count + y) / (last.count + 1);
+        last.count++;
+      } else {
+        clustered.push({ y, count: 1 });
+      }
+    }
+    const ys = clustered.map((c) => c.y);
+    const groups = [];
+    let i = 0;
+    while (i < ys.length - 3) {
+      const gap = ys[i + 1] - ys[i];
+      if (gap < 6 || gap > 30) {
+        i++;
+        continue;
+      }
+      const group = [ys[i], ys[i + 1]];
+      let j = i + 2;
+      while (j < ys.length && group.length < 8) {
+        const nextGap = ys[j] - group[group.length - 1];
+        if (Math.abs(nextGap - gap) <= Math.max(2.2, gap * 0.22)) {
+          group.push(ys[j]);
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (group.length >= 4 && group.length <= 8) {
+        groups.push(group);
+        i = j;
+      } else {
+        i++;
+      }
+    }
+    return groups;
+  }
+  function parseFretText(raw) {
+    const s = raw.trim();
+    if (!s) return null;
+    const isGhost = s.startsWith("(") && s.endsWith(")");
+    const inner = isGhost ? s.slice(1, -1).trim() : s;
+    if (/^[xX✕×]$/.test(inner)) {
+      return { fret: 0, isDead: true, isGhost };
+    }
+    if (/^\d{1,2}$/.test(inner)) {
+      const n = parseInt(inner, 10);
+      if (n >= 0 && n <= 24) {
+        return { fret: n, isDead: false, isGhost };
+      }
+    }
+    return null;
+  }
+  function parseTabRow(svgs) {
+    const rawYs = collectHorizontalLineYs(svgs);
+    const groups = findEquallySpacedStaffGroups(rawYs);
+    if (groups.length === 0) return null;
+    const textEntries = [];
+    for (const svg of svgs) {
+      for (const el of Array.from(svg.querySelectorAll("text"))) {
+        const text = (el.textContent || "").trim();
+        if (!text || text.length > 10) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        textEntries.push({
+          text,
+          cx: rect.left + rect.width / 2,
+          cy: rect.top + rect.height / 2,
+          rect
+        });
+      }
+    }
+    let bestGroup = groups[0];
+    let bestScore = -1;
+    for (const g of groups) {
+      const gap = (g[g.length - 1] - g[0]) / (g.length - 1);
+      const tol = gap * 0.45;
+      let fretHits = 0;
+      for (const t of textEntries) {
+        if (!parseFretText(t.text)) continue;
+        if (t.rect.height > gap * 1.9) continue;
+        if (g.some((sy) => Math.abs(t.cy - sy) <= tol)) {
+          fretHits++;
+        }
+      }
+      const score = fretHits * 10 + (g.length === 6 ? 3 : g.length === 4 ? 1 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestGroup = g;
+      }
+    }
+    const stringYs = bestGroup;
+    const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
+    const yTolerance = stringGap * 0.46;
+    const pmRanges = [];
+    const topY = stringYs[0];
+    const bottomY = stringYs[stringYs.length - 1];
+    for (const t of textEntries) {
+      if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 4.5) {
+        pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 160 });
+      }
+    }
+    if (pmRanges.length > 0) {
+      for (const svg of svgs) {
+        for (const el of Array.from(svg.querySelectorAll("line, path"))) {
+          const dash = el.getAttribute("stroke-dasharray") || window.getComputedStyle(el).strokeDasharray;
+          if (!dash || dash === "none") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.height <= 4 && rect.top < topY && rect.top > topY - stringGap * 4.5) {
+            for (const range of pmRanges) {
+              if (rect.left <= range.endX && rect.right >= range.startX) {
+                range.endX = Math.max(range.endX, rect.right + 8);
+              }
+            }
+          }
+        }
+      }
+    }
+    const rawNotes = [];
+    for (const t of textEntries) {
+      const parsed = parseFretText(t.text);
+      if (!parsed) continue;
+      if (t.rect.height > stringGap * 1.95) continue;
+      let bestS = -1;
+      let bestDist = Infinity;
+      for (let s = 0; s < stringYs.length; s++) {
+        const d = Math.abs(t.cy - stringYs[s]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = s;
+        }
+      }
+      if (bestS === -1 || bestDist > yTolerance) continue;
+      const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
+      rawNotes.push({
+        x: t.cx,
+        note: {
+          stringIndex: bestS,
+          fret: parsed.fret,
+          isDead: parsed.isDead,
+          isTieDestination: parsed.isGhost,
+          isPalmMute
+        }
+      });
+    }
+    rawNotes.sort((a, b) => a.x - b.x);
+    const xThreshold = Math.max(9, stringGap * 0.7);
+    const beats = [];
+    for (const item of rawNotes) {
+      const last = beats[beats.length - 1];
+      if (last && Math.abs(item.x - last.x) <= xThreshold) {
+        const existsSameString = last.beat.notes.some((n) => n.stringIndex === item.note.stringIndex);
+        if (!existsSameString) {
+          last.beat.notes.push(item.note);
+          last.x = (last.x * (last.beat.notes.length - 1) + item.x) / last.beat.notes.length;
+        }
+      } else {
+        beats.push({
+          x: item.x,
+          beat: { notes: [item.note] }
+        });
+      }
+    }
+    const rects = svgs.map((s) => s.getBoundingClientRect());
+    return {
+      svgs,
+      stringYs,
+      stringGap,
+      top: topY,
+      bottom: bottomY,
+      left: Math.min(...rects.map((r) => r.left)),
+      right: Math.max(...rects.map((r) => r.right)),
+      beats
+    };
+  }
+  function collectTabRows() {
+    const allSvgs = Array.from(document.querySelectorAll("svg")).filter((svg) => {
+      if (svg.closest("#sfg-overlay-host")) return false;
+      const rect = svg.getBoundingClientRect();
+      return rect.width >= 60 && rect.height >= 40;
+    });
+    if (allSvgs.length === 0) return { rows: [], svgCount: 0 };
+    const entries = allSvgs.map((svg) => ({ svg, rect: svg.getBoundingClientRect() })).sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const svgGroups = [];
+    for (const e of entries) {
+      const lastGroup = svgGroups[svgGroups.length - 1];
+      if (lastGroup) {
+        const refRect = lastGroup[0].getBoundingClientRect();
+        const overlapTop = Math.max(refRect.top, e.rect.top);
+        const overlapBottom = Math.min(refRect.bottom, e.rect.bottom);
+        const minH = Math.min(refRect.height, e.rect.height);
+        if (overlapBottom - overlapTop > minH * 0.45) {
+          lastGroup.push(e.svg);
+          continue;
+        }
+      }
+      svgGroups.push([e.svg]);
+    }
+    const rows = [];
+    for (const grp of svgGroups) {
+      const parsed = parseTabRow(grp);
+      if (parsed && parsed.stringYs.length >= 4) {
+        rows.push(parsed);
+      }
+    }
+    return { rows, svgCount: allSvgs.length };
+  }
+  function adjustTuningForStringCount(baseTuning, stringCount) {
+    if (baseTuning.length === stringCount) return baseTuning;
+    if (stringCount === 4) return [43, 38, 33, 28];
+    if (stringCount === 5) return [43, 38, 33, 28, 23];
+    if (stringCount === 7) return [64, 59, 55, 50, 45, 40, 35];
+    if (stringCount === 8) return [64, 59, 55, 50, 45, 40, 35, 30];
+    return baseTuning.slice(0, stringCount);
+  }
+  function readSongsterrState(preferredTuning) {
+    const cursor = findActiveCursor();
+    const { rows, svgCount } = collectTabRows();
+    const emptyMute = analyzeSimpleMuteGuide(null, null, preferredTuning);
+    if (rows.length === 0) {
+      return {
+        status: "waiting-tab",
+        current: null,
+        next: null,
+        currentChord: null,
+        nextChord: null,
+        muteInfo: emptyMute,
+        stringCount: preferredTuning.length,
+        diagnostics: {
+          svgCount,
+          cursorFound: !!cursor,
+          cursorStrategy: cursor?.strategy ?? "none",
+          cursorRect: cursor ? {
+            x: Math.round(cursor.x),
+            top: Math.round(cursor.top),
+            height: Math.round(cursor.height),
+            width: Math.round(cursor.width)
+          } : null,
+          rowCount: 0,
+          stringCount: preferredTuning.length,
+          beatCount: 0,
+          currentBeatIndex: -1,
+          matchedTabLabel: false
+        }
+      };
+    }
+    let activeRowIdx = -1;
+    if (cursor) {
+      const cursorMidY = (cursor.top + cursor.bottom) / 2;
+      let bestRowDist = Infinity;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const pad = r.stringGap * 3;
+        const inVert = cursor.bottom >= r.top - pad && cursor.top <= r.bottom + pad;
+        const midDist = Math.abs(cursorMidY - (r.top + r.bottom) / 2);
+        if (inVert && midDist < bestRowDist) {
+          bestRowDist = midDist;
+          activeRowIdx = i;
+        }
+      }
+      if (activeRowIdx === -1) {
+        let minDist = Infinity;
+        for (let i = 0; i < rows.length; i++) {
+          const d = Math.abs(cursorMidY - (rows[i].top + rows[i].bottom) / 2);
+          if (d < minDist) {
+            minDist = d;
+            activeRowIdx = i;
+          }
+        }
+      }
+    } else {
+      activeRowIdx = rows.findIndex((r) => r.beats.length > 0);
+      if (activeRowIdx === -1) activeRowIdx = 0;
+    }
+    const activeRow = rows[activeRowIdx];
+    const nextRow = rows[activeRowIdx + 1] ?? null;
+    const stringCount = activeRow.stringYs.length;
+    const effectiveTuning = adjustTuningForStringCount(preferredTuning, stringCount);
+    const combinedBeats = [...activeRow.beats];
+    const activeRowBeatCount = activeRow.beats.length;
+    if (nextRow && nextRow.beats.length > 0) {
+      combinedBeats.push(...nextRow.beats.slice(0, 4));
+    }
+    if (combinedBeats.length === 0) {
+      return {
+        status: cursor ? "tracking" : "waiting-cursor",
+        current: null,
+        next: null,
+        currentChord: null,
+        nextChord: null,
+        muteInfo: emptyMute,
+        stringCount,
+        diagnostics: {
+          svgCount,
+          cursorFound: !!cursor,
+          cursorStrategy: cursor?.strategy ?? "none",
+          cursorRect: cursor ? {
+            x: Math.round(cursor.x),
+            top: Math.round(cursor.top),
+            height: Math.round(cursor.height),
+            width: Math.round(cursor.width)
+          } : null,
+          rowCount: rows.length,
+          stringCount,
+          beatCount: 0,
+          currentBeatIndex: -1,
+          matchedTabLabel: true
+        }
+      };
+    }
+    let currentIdx = 0;
+    if (cursor && activeRowBeatCount > 0) {
+      let directHit = -1;
+      let directDist = Infinity;
+      for (let i = 0; i < activeRowBeatCount; i++) {
+        const dist = Math.abs(activeRow.beats[i].x - cursor.x);
+        if (dist <= 16 && dist < directDist) {
+          directDist = dist;
+          directHit = i;
+        }
+      }
+      if (directHit !== -1) {
+        currentIdx = directHit;
+      } else {
+        let passedIdx = -1;
+        for (let i = 0; i < activeRowBeatCount; i++) {
+          if (activeRow.beats[i].x <= cursor.x + 6) {
+            passedIdx = i;
+          }
+        }
+        currentIdx = passedIdx !== -1 ? passedIdx : 0;
+      }
+    }
+    const simpleBeats = combinedBeats.map((b) => b.beat);
+    const positions = solveSimplePositions(simpleBeats);
+    const curSimple = simpleBeats[currentIdx] ?? null;
+    const nextSimple = simpleBeats[currentIdx + 1] ?? null;
+    const curPos = positions[currentIdx] ?? 1;
+    const nextPos = positions[currentIdx + 1] ?? curPos;
+    const current = curSimple ? fingerSimpleBeat(curSimple, curPos, stringCount) : null;
+    const next = nextSimple ? fingerSimpleBeat(nextSimple, nextPos, stringCount) : null;
+    const currentChord = guessChordName(curSimple, effectiveTuning);
+    const nextChord = guessChordName(nextSimple, effectiveTuning);
+    const muteInfo = analyzeSimpleMuteGuide(current, curSimple, effectiveTuning);
+    return {
+      status: cursor ? "tracking" : "waiting-cursor",
+      current,
+      next,
+      currentChord,
+      nextChord,
+      muteInfo,
+      stringCount,
+      diagnostics: {
+        svgCount,
+        cursorFound: !!cursor,
+        cursorStrategy: cursor?.strategy ?? "none",
+        cursorRect: cursor ? {
+          x: Math.round(cursor.x),
+          top: Math.round(cursor.top),
+          height: Math.round(cursor.height),
+          width: Math.round(cursor.width)
+        } : null,
+        rowCount: rows.length,
+        stringCount,
+        beatCount: activeRowBeatCount,
+        currentBeatIndex: currentIdx,
+        matchedTabLabel: true
+      }
+    };
+  }
+  const STORAGE_KEY = "sfg_overlay_settings_v1";
+  const DEFAULT_SETTINGS = {
+    minimized: false,
+    showNext: true,
+    showMuteGuide: true,
+    compact: false,
+    tuningKey: "std",
+    showDiagnostics: false,
+    demoIndex: -1
+  };
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return DEFAULT_SETTINGS;
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw), demoIndex: -1 };
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  }
+  function saveSettings(s) {
+    try {
+      const persist = { ...s };
+      delete persist.demoIndex;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(persist));
+    } catch {
+    }
+  }
+  function bootstrap() {
+    if (document.getElementById("sfg-overlay-host")) return;
+    const ui = new OverlayUI(loadSettings(), (nextSettings) => {
+      saveSettings(nextSettings);
+    });
+    try {
+      ui.update(readSongsterrState(ui.getPreferredTuning()), true);
+    } catch {
+    }
+    let lastTick = 0;
+    const tick = (now) => {
+      if (now - lastTick >= 80) {
+        lastTick = now;
+        if (!ui.getSettings().minimized) {
+          try {
+            const snapshot = readSongsterrState(ui.getPreferredTuning());
+            ui.update(snapshot);
+          } catch {
+          }
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+  } else {
+    bootstrap();
+  }
+})();

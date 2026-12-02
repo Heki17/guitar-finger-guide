@@ -170,9 +170,9 @@ export default function App() {
           <button
             className="songsterr-btn"
             onClick={() => setSongsterrOpen(true)}
-            title="タブ譜ファイルの読み込み案内と Songsterr 公式サイトリンク"
+            title="iPad Safari / PC 用 Songsterr オーバーレイ導入とタブ譜読み込み"
           >
-            🌐 曲を探す / 案内
+            📱 Songsterr オーバーレイ
           </button>
           <label className="file-btn">
             📂 .gp を開く

@@ -32,19 +32,69 @@ export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: 
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>🎼 譜面の読み込み・Songsterr 案内</h2>
+          <h2>📱 Songsterr オーバーレイ (iPad / PC) & 譜面読み込み</h2>
           <button className="close-btn" onClick={onClose} aria-label="閉じる">
             ✕
           </button>
         </div>
 
         <div className="modal-body">
-          {/* 1. .gp / MusicXML 読み込み案内 */}
+          {/* 1. iPad Safari / PC 用 Songsterr オーバーレイ (Userscript) */}
           <section className="guide-section">
-            <h3>📂 手元のタブ譜ファイルを読み込む（おすすめ）</h3>
+            <h3>📱 Songsterr 画面に指ガイドを重ねる（iPad Safari / PC 対応）</h3>
             <p className="section-desc">
-              お手元の Guitar Pro / MusicXML ファイルを読み込むと、指ガイド・ミュートガイド・シンセ再生・パート切り替えのすべての機能で練習できます。
+              Songsterr 公式サイトで好きな曲を再生しながら、画面下に <strong>指番号・次の指・ミュートガイド</strong> をリアルタイム重ね表示できるユーザースクリプトです。
             </p>
+            <div className="overlay-cta-row">
+              <a
+                className="songsterr-btn cta-link"
+                href="/songsterr-finger-guide.user.js"
+                download="songsterr-finger-guide.user.js"
+              >
+                ⬇ Userscript をダウンロード (.user.js)
+              </a>
+              <a className="cta-secondary" href="/overlay-demo.html" target="_blank" rel="noopener noreferrer">
+                ▶ 連動デモを試す ↗
+              </a>
+            </div>
+
+            <div className="notice-box">
+              <strong>📘 iPad（Safari）での導入手順（無料・Mac不要）</strong>
+              <ol className="install-steps">
+                <li>
+                  App Store で無料アプリ <strong>「Userscripts」</strong> をインストール
+                </li>
+                <li>
+                  iPad の「設定」→「アプリ」→「Safari」→「機能拡張」→「Userscripts」をオンにし、<code>songsterr.com</code> を許可
+                </li>
+                <li>
+                  上のボタンから <code>songsterr-finger-guide.user.js</code> をダウンロードし、「Userscripts」アプリで指定したフォルダ（ファイルアプリ）へ保存
+                </li>
+                <li>
+                  Safari で Songsterr を開くと画面下に指ガイドが自動表示されます（PC は Tampermonkey 等へ読み込み）
+                </li>
+              </ol>
+            </div>
+
+            <form className="search-form" onSubmit={handleOpenSongsterr}>
+              <div className="input-row">
+                <input
+                  type="text"
+                  placeholder="Songsterr で開く曲名・アーティスト (空欄でもトップを開けます)"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <button type="submit">🌐 Songsterr を開く ↗</button>
+              </div>
+            </form>
+          </section>
+
+          <div className="divider">
+            <span>または、このアプリで手元の .gp ファイルを開く</span>
+          </div>
+
+          {/* 2. .gp / MusicXML 読み込み案内 */}
+          <section className="guide-section">
             <label
               className={`dropzone ${dropActive ? 'active' : ''}`}
               onDragOver={(e) => {
@@ -58,7 +108,7 @@ export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: 
                 handleFile(e.dataTransfer.files[0]);
               }}
             >
-              <span className="dropzone-icon">🎸</span>
+              <span className="dropzone-icon">📂</span>
               <span className="dropzone-title">クリックしてファイルを選択、またはここにドロップ</span>
               <span className="dropzone-formats">対応形式: .gp / .gp3 / .gp4 / .gp5 / .gpx / .musicxml / .xml / .mxl</span>
               <input
@@ -68,33 +118,6 @@ export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: 
                 hidden
               />
             </label>
-          </section>
-
-          <div className="divider">
-            <span>Songsterr で探す場合</span>
-          </div>
-
-          {/* 2. Songsterr 公式サイトへの案内 */}
-          <section className="guide-section">
-            <div className="notice-box">
-              <strong>ℹ️ Songsterr 直接取得について</strong>
-              <p>
-                Songsterr のアクセスポリシーにより、アプリ内からの自動検索・譜面取得は制限されています。Songsterr の曲は公式サイトまたは公式アプリで直接開いてください。
-              </p>
-            </div>
-            <form className="search-form" onSubmit={handleOpenSongsterr}>
-              <div className="input-row">
-                <input
-                  type="text"
-                  placeholder="曲名やアーティスト名 (空欄のままでも公式トップを開けます)"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-                <button type="submit" className="songsterr-btn">
-                  🌐 Songsterr で開く ↗
-                </button>
-              </div>
-            </form>
           </section>
 
           {/* 3. サンプル曲ショートカット */}

@@ -259,7 +259,7 @@ button:disabled { opacity: 0.4; cursor: default; }
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: 2000;
   padding: 16px;
   backdrop-filter: blur(2px);
 }
@@ -397,6 +397,45 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 .notice-box p {
   margin: 0;
+}
+.overlay-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cta-link,
+.cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  border-radius: 7px;
+  padding: 8px 13px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.cta-secondary {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.cta-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.install-steps {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.install-steps code {
+  background: rgba(0, 0, 0, 0.35);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #fde68a;
+  font-size: 11px;
 }
 .modal-footer-actions {
   display: flex;

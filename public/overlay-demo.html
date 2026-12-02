@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Songsterr オーバーレイ動作テスト - Finger Guide</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', sans-serif;
+        background: #f8f9fb;
+        color: #1e293b;
+        padding: 20px 20px 280px;
+      }
+      header {
+        max-width: 920px;
+        margin: 0 auto 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      h1 { font-size: 18px; margin: 0; }
+      .sub { font-size: 13px; color: #475569; margin: 4px 0 0; }
+      .btns { display: flex; gap: 8px; }
+      button, a.back {
+        background: #1e293b;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      button.primary { background: #eab308; color: #111; }
+      .sheet {
+        max-width: 920px;
+        margin: 0 auto;
+        background: #fff;
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        padding: 24px 16px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+      }
+      .measure-title {
+        font-size: 13px;
+        color: #64748b;
+        margin: 0 0 8px 8px;
+      }
+      svg.mock-tab {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      svg.mock-tab text.fret {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 14px;
+        font-weight: 700;
+        fill: #0f172a;
+        text-anchor: middle;
+        dominant-baseline: central;
+      }
+      svg.mock-tab text.pm {
+        font-family: system-ui, sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        fill: #b45309;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>🎸 Songsterr オーバーレイ連動デモ (モック SVG タブ譜)</h1>
+        <p class="sub">Songsterr と同じ SVG カーソル＆タブ譜構造で、下部の Finger Guide オーバーレイが自動連動する様子を確認できます。</p>
+      </div>
+      <div class="btns">
+        <button id="toggle-play" class="primary">⏸ 一時停止</button>
+        <button id="step-btn">⏭ 次の拍へ</button>
+        <a class="back" href="/">← 本体アプリへ戻る</a>
+      </div>
+    </header>
+
+    <main class="sheet">
+      <p class="measure-title">C → Am → F (セーハ) → G → E5 (P.M.) → ブラッシング (✕)</p>
+      <svg id="tab-svg" class="mock-tab" viewBox="0 0 860 150">
+        <defs>
+          <rect id="cursor-playhead-demo" width="3" height="84" fill="#ef4444" rx="1.5" />
+        </defs>
+
+        <!-- P.M. 表記と破線 -->
+        <text x="580" y="24" class="pm">P.M.</text>
+        <line x1="612" y1="20" x2="720" y2="20" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4 3" />
+
+        <!-- 6弦を1つの path にまとめて描画 (Songsterr SVG 互換テスト) -->
+        <path
+          d="M 30 42 H 830 M 30 58 H 830 M 30 74 H 830 M 30 90 H 830 M 30 106 H 830 M 30 122 H 830"
+          stroke="#94a3b8"
+          stroke-width="1.2"
+          fill="none"
+        />
+
+        <!-- 拍 1: C コード (x=90) -->
+        <text x="90" y="42" class="fret">0</text>
+        <text x="90" y="58" class="fret">1</text>
+        <text x="90" y="74" class="fret">0</text>
+        <text x="90" y="90" class="fret">2</text>
+        <text x="90" y="106" class="fret">3</text>
+
+        <!-- 拍 2: Am コード (x=210) -->
+        <text x="210" y="42" class="fret">0</text>
+        <text x="210" y="58" class="fret">1</text>
+        <text x="210" y="74" class="fret">2</text>
+        <text x="210" y="90" class="fret">2</text>
+        <text x="210" y="106" class="fret">0</text>
+
+        <!-- 拍 3: F セーハコード (x=340) -->
+        <text x="340" y="42" class="fret">1</text>
+        <text x="340" y="58" class="fret">1</text>
+        <text x="340" y="74" class="fret">2</text>
+        <text x="340" y="90" class="fret">3</text>
+        <text x="340" y="106" class="fret">3</text>
+        <text x="340" y="122" class="fret">1</text>
+
+        <!-- 拍 4: G コード (x=470) -->
+        <text x="470" y="42" class="fret">3</text>
+        <text x="470" y="58" class="fret">0</text>
+        <text x="470" y="74" class="fret">0</text>
+        <text x="470" y="90" class="fret">0</text>
+        <text x="470" y="106" class="fret">2</text>
+        <text x="470" y="122" class="fret">3</text>
+
+        <!-- 拍 5: E5 パワーコード + P.M. (x=600) -->
+        <text x="600" y="106" class="fret">2</text>
+        <text x="600" y="122" class="fret">0</text>
+
+        <!-- 拍 6: F#5 パワーコード + P.M. (x=685) -->
+        <text x="685" y="106" class="fret">4</text>
+        <text x="685" y="122" class="fret">2</text>
+
+        <!-- 拍 7: ブラッシング (x=775) -->
+        <text x="775" y="42" class="fret">X</text>
+        <text x="775" y="58" class="fret">X</text>
+        <text x="775" y="74" class="fret">X</text>
+        <text x="775" y="90" class="fret">X</text>
+        <text x="775" y="106" class="fret">X</text>
+        <text x="775" y="122" class="fret">X</text>
+
+        <!-- Songsterr 互換の SVG プレイヘッドカーソル -->
+        <use id="playhead" href="#cursor-playhead-demo" x="89" y="40" />
+      </svg>
+    </main>
+
+    <script>
+      const beatXs = [90, 210, 340, 470, 600, 685, 775];
+      let idx = 0;
+      let playing = true;
+      const playhead = document.getElementById('playhead');
+      const toggleBtn = document.getElementById('toggle-play');
+      const stepBtn = document.getElementById('step-btn');
+
+      function moveCursor(i) {
+        idx = i % beatXs.length;
+        playhead.setAttribute('x', String(beatXs[idx] - 1.5));
+      }
+
+      toggleBtn.addEventListener('click', () => {
+        playing = !playing;
+        toggleBtn.textContent = playing ? '⏸ 一時停止' : '▶ 自動再生';
+      });
+      stepBtn.addEventListener('click', () => moveCursor(idx + 1));
+
+      setInterval(() => {
+        if (playing) moveCursor(idx + 1);
+      }, 1800);
+    </script>
+    <script src="/songsterr-finger-guide.user.js"></script>
+  </body>
+</html>
