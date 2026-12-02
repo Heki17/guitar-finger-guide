@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Songsterr Finger Guide (iPad / PC)
 // @namespace    https://guitar-finger-guide.vercel.app/
-// @version      0.3.0
+// @version      0.4.0
 // @description  Songsterr のタブ譜に初心者向けの押さえる指ガイド・ミュートガイド（親指/指の腹/P.M./ブラッシング）を重ねて表示します。
 // @author       Finger Guide
 // @match        https://www.songsterr.com/*
@@ -1620,7 +1620,7 @@ button.on {
     return groups;
   }
   function parseFretText(raw) {
-    const s = raw.trim();
+    const s = raw.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
     if (!s) return null;
     const isGhost = s.startsWith("(") && s.endsWith(")");
     const inner = isGhost ? s.slice(1, -1).trim() : s;
@@ -1677,13 +1677,13 @@ button.on {
     let bestGroup = groups[0];
     let bestScore = -1;
     for (const g of groups) {
-      const gap = (g[g.length - 1] - g[0]) / (g.length - 1);
-      const tol = gap * 0.48;
+      const gap = (g[g.length - 1] - g[0]) / Math.max(1, g.length - 1);
+      const tol = Math.max(gap * 0.6, 5);
       let fretHits = 0;
       for (const t of textEntries) {
         if (!parseFretText(t.text)) continue;
-        if (t.rect.height > gap * 2.1) continue;
-        if (g.some((sy) => Math.abs(t.cy - sy) <= tol)) {
+        if (t.rect.height > gap * 4.2) continue;
+        if (g.some((sy) => Math.abs(t.cy - sy) <= tol || t.rect.top <= sy && t.rect.bottom >= sy)) {
           fretHits++;
         }
       }
@@ -1695,12 +1695,12 @@ button.on {
     }
     const stringYs = bestGroup;
     const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
-    const yTolerance = stringGap * 0.48;
+    const yTolerance = Math.max(stringGap * 0.62, 5);
     const pmRanges = [];
     const topY = stringYs[0];
     const bottomY = stringYs[stringYs.length - 1];
     for (const t of textEntries) {
-      if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5) {
+      if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5.5) {
         pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 120 });
       }
     }
@@ -1710,7 +1710,7 @@ button.on {
           const dash = el.getAttribute("stroke-dasharray") || window.getComputedStyle(el).strokeDasharray;
           if (!dash || dash === "none") continue;
           const rect = el.getBoundingClientRect();
-          if (rect.height <= 6 && rect.top < topY && rect.top > topY - stringGap * 5) {
+          if (rect.height <= 6 && rect.top < topY && rect.top > topY - stringGap * 5.5) {
             for (const range of pmRanges) {
               if (rect.left <= range.endX && rect.right >= range.startX) {
                 range.endX = Math.max(range.endX, rect.right + 8);
@@ -1724,7 +1724,7 @@ button.on {
     for (const t of textEntries) {
       const parsed = parseFretText(t.text);
       if (!parsed) continue;
-      if (t.rect.height > stringGap * 2.1) continue;
+      if (t.rect.height > stringGap * 4.2) continue;
       let bestS = -1;
       let bestDist = Infinity;
       for (let s = 0; s < stringYs.length; s++) {
@@ -1734,7 +1734,11 @@ button.on {
           bestS = s;
         }
       }
-      if (bestS === -1 || bestDist > yTolerance) continue;
+      if (bestS === -1) continue;
+      const strY = stringYs[bestS];
+      const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
+      if (bestDist > yTolerance && !spansString) continue;
+      if (bestS === 0 && t.cy < topY - stringGap * 0.55) continue;
       const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
       rawNotes.push({
         x: t.cx,
@@ -1844,6 +1848,38 @@ button.on {
     if (stringCount === 8) return [64, 59, 55, 50, 45, 40, 35, 30];
     return baseTuning.slice(0, stringCount);
   }
+  function buildActiveRowDebug(row) {
+    const texts = collectTextEntries(row.svgs);
+    const useHrefs = [];
+    for (const svg of row.svgs) {
+      for (const u of Array.from(svg.querySelectorAll("use"))) {
+        const h = u.getAttribute("href") || u.getAttribute("xlink:href") || "";
+        if (h && useHrefs.length < 15) useHrefs.push(h);
+      }
+    }
+    const fretLikeTexts = texts.filter((t) => parseFretText(t.text) !== null).slice(0, 20).map((t) => ({
+      t: t.text,
+      x: Math.round(t.cx),
+      y: Math.round(t.cy),
+      h: Math.round(t.rect.height)
+    }));
+    const parent = row.svgs[0]?.parentElement;
+    const parentChildTags = parent ? Array.from(parent.children).slice(0, 12).map((c) => `${c.tagName.toLowerCase()}.${classNameOf(c).slice(0, 24)}`) : [];
+    return {
+      stringYs: row.stringYs.map((y) => Math.round(y)),
+      stringGap: Math.round(row.stringGap * 10) / 10,
+      textCount: texts.length,
+      sampleRowTexts: texts.slice(0, 16).map((t) => ({
+        t: t.text,
+        x: Math.round(t.cx),
+        y: Math.round(t.cy),
+        h: Math.round(t.rect.height)
+      })),
+      fretLikeTexts,
+      sampleUseHrefs: useHrefs,
+      parentChildTags
+    };
+  }
   function readSongsterrState(preferredTuning) {
     const { rows, svgCount, canvasCount, sampleSvgSummary } = collectTabRows();
     const { hit: cursor, candidates: cursorCandidates } = findActiveCursor(rows);
@@ -1874,6 +1910,7 @@ button.on {
           currentBeatIndex: -1,
           matchedTabLabel: false,
           sampleSvgSummary,
+          activeRowDebug: null,
           cursorCandidates
         }
       };
@@ -1907,6 +1944,7 @@ button.on {
       if (activeRowIdx === -1) activeRowIdx = 0;
     }
     const activeRow = rows[activeRowIdx];
+    const activeRowDebug = buildActiveRowDebug(activeRow);
     const nextRow = rows[activeRowIdx + 1] ?? null;
     const stringCount = activeRow.stringYs.length;
     const effectiveTuning = adjustTuningForStringCount(preferredTuning, stringCount);
@@ -1941,6 +1979,7 @@ button.on {
           currentBeatIndex: -1,
           matchedTabLabel: true,
           sampleSvgSummary,
+          activeRowDebug,
           cursorCandidates
         }
       };
@@ -2004,6 +2043,7 @@ button.on {
         currentBeatIndex: currentIdx,
         matchedTabLabel: true,
         sampleSvgSummary,
+        activeRowDebug,
         cursorCandidates
       }
     };

@@ -3,7 +3,7 @@ import { defineConfig, type Plugin } from 'vite';
 const USERSCRIPT_BANNER = `// ==UserScript==
 // @name         Songsterr Finger Guide (iPad / PC)
 // @namespace    https://guitar-finger-guide.vercel.app/
-// @version      0.3.0
+// @version      0.4.0
 // @description  Songsterr のタブ譜に初心者向けの押さえる指ガイド・ミュートガイド（親指/指の腹/P.M./ブラッシング）を重ねて表示します。
 // @author       Finger Guide
 // @match        https://www.songsterr.com/*

@@ -33,6 +33,15 @@ export interface ReaderDiagnostics {
     counts: Record<string, number>;
     sampleTexts: string[];
   } | null;
+  activeRowDebug: {
+    stringYs: number[];
+    stringGap: number;
+    textCount: number;
+    sampleRowTexts: Array<{ t: string; x: number; y: number; h: number }>;
+    fretLikeTexts: Array<{ t: string; x: number; y: number; h: number }>;
+    sampleUseHrefs: string[];
+    parentChildTags: string[];
+  } | null;
   cursorCandidates: Array<{
     tag: string;
     id: string;
@@ -508,7 +517,8 @@ function findEquallySpacedStaffGroups(rawYs: number[]): number[][] {
 }
 
 function parseFretText(raw: string): { fret: number; isDead: boolean; isGhost: boolean } | null {
-  const s = raw.trim();
+  // 不可視空白や装飾記号を軽く正規化
+  const s = raw.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   if (!s) return null;
 
   const isGhost = s.startsWith('(') && s.endsWith(')');
@@ -527,8 +537,7 @@ function parseFretText(raw: string): { fret: number; isDead: boolean; isGhost: b
 }
 
 /**
- * SVG 群からテキスト要素を収集する。
- * 1つの <text> に複数 <tspan> が横に並んでいる場合は <tspan> 単位で座標を取得する。
+ * SVG 群 (および必要に応じて親コンテナ内の HTML テキスト) からテキスト要素を収集する。
  */
 function collectTextEntries(svgs: SVGSVGElement[]): Array<{ text: string; cx: number; cy: number; rect: DOMRect }> {
   const entries: Array<{ text: string; cx: number; cy: number; rect: DOMRect }> = [];
@@ -583,13 +592,13 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
   let bestScore = -1;
 
   for (const g of groups) {
-    const gap = (g[g.length - 1] - g[0]) / (g.length - 1);
-    const tol = gap * 0.48;
+    const gap = (g[g.length - 1] - g[0]) / Math.max(1, g.length - 1);
+    const tol = Math.max(gap * 0.6, 5);
     let fretHits = 0;
     for (const t of textEntries) {
       if (!parseFretText(t.text)) continue;
-      if (t.rect.height > gap * 2.1) continue;
-      if (g.some((sy) => Math.abs(t.cy - sy) <= tol)) {
+      if (t.rect.height > gap * 4.2) continue;
+      if (g.some((sy) => Math.abs(t.cy - sy) <= tol || (t.rect.top <= sy && t.rect.bottom >= sy))) {
         fretHits++;
       }
     }
@@ -602,7 +611,7 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
 
   const stringYs = bestGroup;
   const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
-  const yTolerance = stringGap * 0.48;
+  const yTolerance = Math.max(stringGap * 0.62, 5);
 
   // パームミュート (P.M.) の X 範囲を検出
   const pmRanges: Array<{ startX: number; endX: number }> = [];
@@ -610,7 +619,7 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
   const bottomY = stringYs[stringYs.length - 1];
 
   for (const t of textEntries) {
-    if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5) {
+    if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5.5) {
       pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 120 });
     }
   }
@@ -621,7 +630,7 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
         const dash = el.getAttribute('stroke-dasharray') || window.getComputedStyle(el).strokeDasharray;
         if (!dash || dash === 'none') continue;
         const rect = el.getBoundingClientRect();
-        if (rect.height <= 6 && rect.top < topY && rect.top > topY - stringGap * 5) {
+        if (rect.height <= 6 && rect.top < topY && rect.top > topY - stringGap * 5.5) {
           for (const range of pmRanges) {
             if (rect.left <= range.endX && rect.right >= range.startX) {
               range.endX = Math.max(range.endX, rect.right + 8);
@@ -636,7 +645,8 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
   for (const t of textEntries) {
     const parsed = parseFretText(t.text);
     if (!parsed) continue;
-    if (t.rect.height > stringGap * 2.1) continue;
+    // 極端に大きい文字 (拍子記号等) のみ除外。SVG text の line-box 高さを考慮し 4.2x まで許容
+    if (t.rect.height > stringGap * 4.2) continue;
 
     let bestS = -1;
     let bestDist = Infinity;
@@ -647,7 +657,13 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
         bestS = s;
       }
     }
-    if (bestS === -1 || bestDist > yTolerance) continue;
+    if (bestS === -1) continue;
+    const strY = stringYs[bestS];
+    const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
+    if (bestDist > yTolerance && !spansString) continue;
+
+    // 弦のすぐ上にある小節番号 (topY より明確に上) を誤認しないよう除外
+    if (bestS === 0 && t.cy < topY - stringGap * 0.55) continue;
 
     const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
     rawNotes.push({
@@ -788,6 +804,46 @@ function adjustTuningForStringCount(baseTuning: number[], stringCount: number): 
   return baseTuning.slice(0, stringCount);
 }
 
+function buildActiveRowDebug(row: TabRow): ReaderDiagnostics['activeRowDebug'] {
+  const texts = collectTextEntries(row.svgs);
+  const useHrefs: string[] = [];
+  for (const svg of row.svgs) {
+    for (const u of Array.from(svg.querySelectorAll('use'))) {
+      const h = u.getAttribute('href') || u.getAttribute('xlink:href') || '';
+      if (h && useHrefs.length < 15) useHrefs.push(h);
+    }
+  }
+  const fretLikeTexts = texts
+    .filter((t) => parseFretText(t.text) !== null)
+    .slice(0, 20)
+    .map((t) => ({
+      t: t.text,
+      x: Math.round(t.cx),
+      y: Math.round(t.cy),
+      h: Math.round(t.rect.height),
+    }));
+  const parent = row.svgs[0]?.parentElement;
+  const parentChildTags = parent
+    ? Array.from(parent.children)
+        .slice(0, 12)
+        .map((c) => `${c.tagName.toLowerCase()}.${classNameOf(c).slice(0, 24)}`)
+    : [];
+  return {
+    stringYs: row.stringYs.map((y) => Math.round(y)),
+    stringGap: Math.round(row.stringGap * 10) / 10,
+    textCount: texts.length,
+    sampleRowTexts: texts.slice(0, 16).map((t) => ({
+      t: t.text,
+      x: Math.round(t.cx),
+      y: Math.round(t.cy),
+      h: Math.round(t.rect.height),
+    })),
+    fretLikeTexts,
+    sampleUseHrefs: useHrefs,
+    parentChildTags,
+  };
+}
+
 /**
  * 現在の Songsterr DOM スナップショットを読み取り、今と次の運指・ミュートガイドを返す。
  */
@@ -825,6 +881,7 @@ export function readSongsterrState(preferredTuning: number[]): SongsterrReadSnap
         currentBeatIndex: -1,
         matchedTabLabel: false,
         sampleSvgSummary,
+        activeRowDebug: null,
         cursorCandidates,
       },
     };
@@ -861,6 +918,7 @@ export function readSongsterrState(preferredTuning: number[]): SongsterrReadSnap
   }
 
   const activeRow = rows[activeRowIdx];
+  const activeRowDebug = buildActiveRowDebug(activeRow);
   const nextRow = rows[activeRowIdx + 1] ?? null;
   const stringCount = activeRow.stringYs.length;
   const effectiveTuning = adjustTuningForStringCount(preferredTuning, stringCount);
@@ -899,6 +957,7 @@ export function readSongsterrState(preferredTuning: number[]): SongsterrReadSnap
         currentBeatIndex: -1,
         matchedTabLabel: true,
         sampleSvgSummary,
+        activeRowDebug,
         cursorCandidates,
       },
     };
@@ -969,6 +1028,7 @@ export function readSongsterrState(preferredTuning: number[]): SongsterrReadSnap
       currentBeatIndex: currentIdx,
       matchedTabLabel: true,
       sampleSvgSummary,
+      activeRowDebug,
       cursorCandidates,
     },
   };
