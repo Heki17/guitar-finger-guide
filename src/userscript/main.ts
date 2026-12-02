@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS: OverlaySettings = {
   showNext: true,
   showMuteGuide: true,
   compact: false,
+  translucent: false,
   tuningKey: 'std',
   showDiagnostics: false,
   demoIndex: -1,

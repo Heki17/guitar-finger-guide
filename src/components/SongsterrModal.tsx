@@ -8,18 +8,31 @@ interface Props {
 }
 
 export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: Props) {
+  const [tab, setTab] = useState<'overlay' | 'local'>('overlay');
   const [query, setQuery] = useState('');
   const [dropActive, setDropActive] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
 
   if (!isOpen) return null;
 
-  const handleOpenSongsterr = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = query.trim();
-    const url = trimmed
-      ? `https://www.songsterr.com/?pattern=${encodeURIComponent(trimmed)}`
-      : 'https://www.songsterr.com/';
-    window.open(url, '_blank', 'noopener,noreferrer');
+  const trimmedQuery = query.trim();
+  const songsterrUrl = trimmedQuery
+    ? `https://www.songsterr.com/?pattern=${encodeURIComponent(trimmedQuery)}`
+    : 'https://www.songsterr.com/';
+
+  const handleCopyScript = async () => {
+    setCopyState('copying');
+    try {
+      const res = await fetch('/songsterr-finger-guide.user.js');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      await navigator.clipboard.writeText(text);
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 2500);
+    } catch {
+      setCopyState('error');
+      setTimeout(() => setCopyState('idle'), 3000);
+    }
   };
 
   const handleFile = (file: File | undefined) => {
@@ -30,108 +43,158 @@ export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>📱 Songsterr オーバーレイ (iPad / PC) & 譜面読み込み</h2>
+          <h2>📱 Songsterr オーバーレイ & 譜面読み込み</h2>
           <button className="close-btn" onClick={onClose} aria-label="閉じる">
             ✕
           </button>
         </div>
 
+        {/* タブ切替 */}
+        <div className="modal-tabs">
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'overlay' ? 'active' : ''}`}
+            onClick={() => setTab('overlay')}
+          >
+            📱 Songsterr オーバーレイ (iPad / PC)
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'local' ? 'active' : ''}`}
+            onClick={() => setTab('local')}
+          >
+            📂 手元の .gp ファイルを開く
+          </button>
+        </div>
+
         <div className="modal-body">
-          {/* 1. iPad Safari / PC 用 Songsterr オーバーレイ (Userscript) */}
-          <section className="guide-section">
-            <h3>📱 Songsterr 画面に指ガイドを重ねる（iPad Safari / PC 対応）</h3>
-            <p className="section-desc">
-              Songsterr 公式サイトで好きな曲を再生しながら、画面下に <strong>指番号・次の指・ミュートガイド</strong> をリアルタイム重ね表示できるユーザースクリプトです。
-            </p>
-            <div className="overlay-cta-row">
-              <a
-                className="songsterr-btn cta-link"
-                href="/songsterr-finger-guide.user.js"
-                download="songsterr-finger-guide.user.js"
-              >
-                ⬇ Userscript をダウンロード (.user.js)
-              </a>
-              <a className="cta-secondary" href="/overlay-demo.html" target="_blank" rel="noopener noreferrer">
-                ▶ 連動デモを試す ↗
-              </a>
-            </div>
-
-            <div className="notice-box">
-              <strong>📘 iPad（Safari）での導入手順（無料・Mac不要）</strong>
-              <ol className="install-steps">
-                <li>
-                  App Store で無料アプリ <strong>「Userscripts」</strong> をインストール
-                </li>
-                <li>
-                  iPad の「設定」→「アプリ」→「Safari」→「機能拡張」→「Userscripts」をオンにし、<code>songsterr.com</code> を許可
-                </li>
-                <li>
-                  上のボタンから <code>songsterr-finger-guide.user.js</code> をダウンロードし、「Userscripts」アプリで指定したフォルダ（ファイルアプリ）へ保存
-                </li>
-                <li>
-                  Safari で Songsterr を開くと画面下に指ガイドが自動表示されます（PC は Tampermonkey 等へ読み込み）
-                </li>
-              </ol>
-            </div>
-
-            <form className="search-form" onSubmit={handleOpenSongsterr}>
-              <div className="input-row">
-                <input
-                  type="text"
-                  placeholder="Songsterr で開く曲名・アーティスト (空欄でもトップを開けます)"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-                <button type="submit">🌐 Songsterr を開く ↗</button>
+          {tab === 'overlay' ? (
+            <>
+              <div className="hero-banner">
+                <div>
+                  <strong>Songsterr の画面下に「指ガイド＋ミュートガイド」を重ねて表示できます</strong>
+                  <p>
+                    初回だけ iPad の Safari にスクリプトを入れれば、あとは普段通り Songsterr を開くだけで自動表示されます。
+                  </p>
+                </div>
+                <a className="demo-pill" href="/overlay-demo.html" target="_blank" rel="noopener noreferrer">
+                  👀 動きをデモで見る ↗
+                </a>
               </div>
-            </form>
-          </section>
 
-          <div className="divider">
-            <span>または、このアプリで手元の .gp ファイルを開く</span>
-          </div>
+              {/* 3ステップ導入カード */}
+              <div className="steps-grid">
+                <div className="step-card">
+                  <div className="step-num">STEP 1</div>
+                  <h4>拡張アプリを入れる（初回のみ）</h4>
+                  <p>
+                    iPad は App Store の無料アプリ <strong>「Userscripts」</strong> を入れ、
+                    「設定 → アプリ → Safari → 機能拡張」でオン（<code>songsterr.com</code> を許可）にします。
+                  </p>
+                  <p className="step-sub">※ PC は Chrome / Edge に「Tampermonkey」を入れます</p>
+                </div>
 
-          {/* 2. .gp / MusicXML 読み込み案内 */}
-          <section className="guide-section">
-            <label
-              className={`dropzone ${dropActive ? 'active' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDropActive(true);
-              }}
-              onDragLeave={() => setDropActive(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDropActive(false);
-                handleFile(e.dataTransfer.files[0]);
-              }}
-            >
-              <span className="dropzone-icon">📂</span>
-              <span className="dropzone-title">クリックしてファイルを選択、またはここにドロップ</span>
-              <span className="dropzone-formats">対応形式: .gp / .gp3 / .gp4 / .gp5 / .gpx / .musicxml / .xml / .mxl</span>
-              <input
-                type="file"
-                accept=".gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.xml,.mxl"
-                onChange={(e) => handleFile(e.target.files?.[0])}
-                hidden
-              />
-            </label>
-          </section>
+                <div className="step-card">
+                  <div className="step-num">STEP 2</div>
+                  <h4>オーバーレイ用スクリプトを登録</h4>
+                  <p>
+                    iPad の「Userscripts」アプリで <strong>「＋ → New Javascript」</strong> を押し、下のボタンでコピーした内容をそのまま貼り付けて保存するのが一番かんたんです。
+                  </p>
+                  <div className="step-actions">
+                    <button
+                      type="button"
+                      className="songsterr-btn"
+                      onClick={handleCopyScript}
+                      disabled={copyState === 'copying'}
+                    >
+                      {copyState === 'copied'
+                        ? '✅ コピーしました！'
+                        : copyState === 'copying'
+                        ? '読み込み中…'
+                        : copyState === 'error'
+                        ? 'コピー失敗（下から保存）'
+                        : '📋 スクリプトをコピー'}
+                    </button>
+                    <a
+                      className="cta-secondary"
+                      href="/songsterr-finger-guide.user.js"
+                      download="songsterr-finger-guide.user.js"
+                    >
+                      ⬇ .user.js 保存
+                    </a>
+                  </div>
+                </div>
 
-          {/* 3. サンプル曲ショートカット */}
-          <div className="modal-footer-actions">
-            <button
-              type="button"
-              onClick={() => {
-                onLoadSample();
-                onClose();
-              }}
-            >
-              🎵 サンプル曲（C - Am - F - G）を読み込む
-            </button>
-          </div>
+                <div className="step-card">
+                  <div className="step-num">STEP 3</div>
+                  <h4>Songsterr を開いて再生！</h4>
+                  <p>曲名を入れて下のボタンから Songsterr を開くと、画面下に自動で指ガイドが表示されます。</p>
+                  <div className="input-row">
+                    <input
+                      type="text"
+                      placeholder="曲名やアーティスト (空欄でもOK)"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                    <a
+                      className="songsterr-btn cta-link"
+                      href={songsterrUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      🌐 Songsterr を開く ↗
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <section className="guide-section">
+                <h3>📂 お手元のタブ譜ファイルをこのアプリで開く</h3>
+                <p className="section-desc">
+                  Guitar Pro / MusicXML ファイルを読み込むと、内蔵シンセ音源・メトロノーム・指ガイド・ミュートガイドがすべてブラウザ内で動作します。
+                </p>
+                <label
+                  className={`dropzone ${dropActive ? 'active' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropActive(true);
+                  }}
+                  onDragLeave={() => setDropActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDropActive(false);
+                    handleFile(e.dataTransfer.files[0]);
+                  }}
+                >
+                  <span className="dropzone-icon">📂</span>
+                  <span className="dropzone-title">クリックしてファイルを選択、またはここにドロップ</span>
+                  <span className="dropzone-formats">対応形式: .gp / .gp3 / .gp4 / .gp5 / .gpx / .musicxml / .xml / .mxl</span>
+                  <input
+                    type="file"
+                    accept=".gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.xml,.mxl"
+                    onChange={(e) => handleFile(e.target.files?.[0])}
+                    hidden
+                  />
+                </label>
+              </section>
+
+              <div className="modal-footer-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLoadSample();
+                    onClose();
+                  }}
+                >
+                  🎵 サンプル曲（C - Am - F - G）を読み込む
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

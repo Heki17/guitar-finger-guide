@@ -16,6 +16,7 @@ export interface OverlaySettings {
   showNext: boolean;
   showMuteGuide: boolean;
   compact: boolean;
+  translucent: boolean;
   tuningKey: 'std' | 'dropd' | 'eb' | 'bass';
   showDiagnostics: boolean;
   demoIndex: number; // -1 = 実画面連動, 0..N = デモコードプレビュー
@@ -102,6 +103,62 @@ const OVERLAY_CSS = `
   box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.55);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   color: #e6e8ee;
+  transition: background 0.15s ease;
+}
+.dock.translucent {
+  background: rgba(18, 21, 28, 0.72);
+}
+
+.chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+}
+.chips-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9aa1b1;
+  margin-right: 2px;
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 9px 2px 4px;
+  color: #f1f5f9;
+  font-weight: 600;
+}
+.fchip i {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+}
+.fchip.open i {
+  background: #0f172a;
+  border: 1.5px solid #38bdf8;
+  color: #38bdf8;
+}
+.fchip.mute {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(127, 29, 29, 0.35);
+}
+.fchip.mute i {
+  background: #991b1b;
+  color: #fff;
 }
 
 .bar {
@@ -569,8 +626,44 @@ export class OverlayUI {
       )
       .join('');
 
+    // 初心者向けに「何弦の何フレットをどの指で押さえるか」を色付きチップで一覧化
+    const chips: string[] = [];
+    if (muteInfo.isAllDead) {
+      chips.push(`<span class="fchip mute"><i>✕</i>全弦ブラッシング（軽く触れてストローク）</span>`);
+    } else if (current) {
+      if (current.barre) {
+        const b = current.barre;
+        chips.push(
+          `<span class="fchip"><i style="background:${FINGER_COLORS[1]}">1</i>${b.fromString + 1}〜${b.toString + 1}弦 ${b.fret}F セーハ</span>`
+        );
+      }
+      const fretted = [...current.notes]
+        .filter((n) => n.finger > 0 && !(current.barre && n.finger === 1 && n.fret === current.barre.fret))
+        .sort((a, b) => a.finger - b.finger || a.stringIndex - b.stringIndex);
+      for (const n of fretted) {
+        chips.push(
+          `<span class="fchip"><i style="background:${FINGER_COLORS[n.finger]}">${n.finger}</i>${n.stringIndex + 1}弦 ${n.fret}F</span>`
+        );
+      }
+      const opens = current.notes
+        .filter((n) => n.finger === 0)
+        .map((n) => n.stringIndex + 1)
+        .sort((a, b) => a - b);
+      if (opens.length > 0) {
+        chips.push(`<span class="fchip open"><i>0</i>${opens.join('・')}弦 開放</span>`);
+      }
+      if (muteInfo.stringAdvices.length > 0) {
+        const mText = muteInfo.stringAdvices.map((a) => `${a.stringNumber}弦(${a.badge})`).join(' / ');
+        chips.push(`<span class="fchip mute"><i>✕</i>${esc(mText)}</span>`);
+      }
+    }
+    const chipsBarHtml =
+      chips.length > 0
+        ? `<div class="chips-bar"><span class="chips-label">押さえ方:</span>${chips.join('')}</div>`
+        : '';
+
     this.rootEl.innerHTML = `
-      <div class="dock ${this.settings.compact ? 'compact' : ''}">
+      <div class="dock ${this.settings.compact ? 'compact' : ''} ${this.settings.translucent ? 'translucent' : ''}">
         <div class="bar">
           <span class="brand">🎸 Finger Guide</span>
           ${statusBadge}
@@ -578,11 +671,13 @@ export class OverlayUI {
             <select data-action="tuning" aria-label="チューニング">${tuningOptions}</select>
             <button class="${this.settings.showNext ? 'on' : ''}" data-action="toggle-next">次の指</button>
             <button class="${this.settings.showMuteGuide ? 'on' : ''}" data-action="toggle-mute">🔇 ミュート</button>
+            <button class="${this.settings.translucent ? 'on' : ''}" data-action="toggle-trans">半透明</button>
             <button class="${this.settings.compact ? 'on' : ''}" data-action="toggle-compact">${this.settings.compact ? '標準サイズ' : 'コンパクト'}</button>
             <button class="${this.settings.showDiagnostics ? 'on' : ''}" data-action="toggle-diag">🔧 診断</button>
             <button data-action="toggle-min">▼ 隠す</button>
           </div>
         </div>
+        ${chipsBarHtml}
         <div class="body">
           <div class="info">
             <div class="chord-row">
@@ -621,6 +716,8 @@ export class OverlayUI {
       this.settings = { ...this.settings, showMuteGuide: !this.settings.showMuteGuide };
     } else if (action === 'toggle-compact') {
       this.settings = { ...this.settings, compact: !this.settings.compact };
+    } else if (action === 'toggle-trans') {
+      this.settings = { ...this.settings, translucent: !this.settings.translucent };
     } else if (action === 'toggle-diag') {
       this.settings = { ...this.settings, showDiagnostics: !this.settings.showDiagnostics };
     } else if (action === 'cycle-demo') {
