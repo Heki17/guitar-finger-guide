@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Songsterr Finger Guide (iPad / PC)
 // @namespace    https://guitar-finger-guide.vercel.app/
-// @version      0.4.0
+// @version      0.5.0
 // @description  Songsterr のタブ譜に初心者向けの押さえる指ガイド・ミュートガイド（親指/指の腹/P.M./ブラッシング）を重ねて表示します。
 // @author       Finger Guide
 // @match        https://www.songsterr.com/*
@@ -1259,6 +1259,588 @@ button.on {
       this.host.remove();
     }
   }
+  const SONGSTERR_KNOWN_GLYPHS = [
+    {
+      char: "0",
+      holes: 1,
+      d: "M 6.51 5.06 c 0 1.8 -0.2 5.17 -3.25 5.17 S 0 6.86 0 5.06 C 0.01 3.26 0.27 0 3.26 0 C 6.25 0 6.51 3.26 6.51 5.06 Z M 3.26 8.64 C 4.49 8.64 4.5 6.76 4.5 5.06 c 0 -1.5 0 -3.47 -1.24 -3.47 S 2.01 3.56 2.01 5.06 c 0 1.7 0.01 3.58 1.25 3.58 Z"
+    },
+    {
+      char: "2",
+      holes: 0,
+      d: "M 0.21 2.95 c 0.2 -2.28 1.77 -2.95 3.4 -2.95 c 2 0 3.13 1.2 3.12 2.95 C 6.71 5.42 3.48 7.05 2.92 8.27 h 3.8 v 1.78 h -6.72 C 0.21 6.83 4.48 5.18 4.78 3.14 c 0.1 -0.8 -0.29 -1.5 -1.16 -1.56 c -1.2 -0.08 -1.47 0.86 -1.5 1.57 l -1.92 -0.2 Z"
+    },
+    {
+      char: "3",
+      holes: 0,
+      d: "M 6.64 7.4 A 3.28 3.28 0 0 1 3.32 10.23 c -2.03 0 -3.2 -1.31 -3.32 -2.83 l 1.86 -0.22 c 0.04 0.62 0.48 1.5 1.48 1.46 c 0.76 -0.04 1.26 -0.65 1.33 -1.47 C 4.73 6.43 4.43 4.93 2.47 5.54 l 0.2 -1.57 C 3.57 4.03 4.15 3.59 4.26 2.91 c 0.1 -0.73 -0.27 -1.31 -1.08 -1.33 c -0.81 -0.02 -1.23 0.71 -1.27 1.34 l -1.77 -0.3 c 0.3 -1.75 1.3 -2.5 2.97 -2.62 c 1.57 -0.1 3.09 1 3.09 2.62 c 0 0.82 -0.54 1.58 -1.43 2.06 c 0.5 0.08 2.06 0.7 1.87 2.72 Z"
+    }
+  ];
+  const CANVAS_W = 24;
+  const CANVAS_H = 28;
+  const INNER_W = 18;
+  const INNER_H = 22;
+  let cachedCanvas = null;
+  let cachedCtx = null;
+  let templates = null;
+  function getCtx() {
+    if (cachedCtx) return cachedCtx;
+    cachedCanvas = document.createElement("canvas");
+    cachedCanvas.width = CANVAS_W;
+    cachedCanvas.height = CANVAS_H;
+    cachedCtx = cachedCanvas.getContext("2d", { willReadFrequently: true });
+    return cachedCtx;
+  }
+  function dilateBits(bits) {
+    const out = new Uint8Array(bits.length);
+    for (let y = 0; y < CANVAS_H; y++) {
+      for (let x = 0; x < CANVAS_W; x++) {
+        if (!bits[y * CANVAS_W + x]) continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= CANVAS_H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= CANVAS_W) continue;
+            out[ny * CANVAS_W + nx] = 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+  function rasterizePathToBits(d, bbox) {
+    const ctx = getCtx();
+    if (!ctx || bbox.w <= 0 || bbox.h <= 0) return null;
+    const tmpW = 48;
+    const tmpH = 48;
+    const tmpCanvas = document.createElement("canvas");
+    tmpCanvas.width = tmpW;
+    tmpCanvas.height = tmpH;
+    const tctx = tmpCanvas.getContext("2d", { willReadFrequently: true });
+    if (!tctx) return null;
+    const preScale = Math.min(34 / Math.max(bbox.w, 1), 34 / Math.max(bbox.h, 1));
+    tctx.clearRect(0, 0, tmpW, tmpH);
+    tctx.save();
+    tctx.translate(tmpW / 2 - (bbox.minX + bbox.w / 2) * preScale, tmpH / 2 - (bbox.minY + bbox.h / 2) * preScale);
+    tctx.scale(preScale, preScale);
+    tctx.fillStyle = "#000";
+    try {
+      tctx.fill(new Path2D(d), "evenodd");
+    } catch {
+      return null;
+    }
+    tctx.restore();
+    const img = tctx.getImageData(0, 0, tmpW, tmpH).data;
+    let pxMinX = tmpW;
+    let pxMaxX = -1;
+    let pxMinY = tmpH;
+    let pxMaxY = -1;
+    for (let y = 0; y < tmpH; y++) {
+      for (let x = 0; x < tmpW; x++) {
+        if (img[(y * tmpW + x) * 4 + 3] >= 80) {
+          if (x < pxMinX) pxMinX = x;
+          if (x > pxMaxX) pxMaxX = x;
+          if (y < pxMinY) pxMinY = y;
+          if (y > pxMaxY) pxMaxY = y;
+        }
+      }
+    }
+    if (pxMaxX < pxMinX || pxMaxY < pxMinY) return null;
+    const rw = pxMaxX - pxMinX + 1;
+    const rh = pxMaxY - pxMinY + 1;
+    const aspect = rw / rh;
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    const scale = Math.min(INNER_W / rw, INNER_H / rh);
+    const dw = rw * scale;
+    const dh = rh * scale;
+    const dx = (CANVAS_W - dw) / 2;
+    const dy = (CANVAS_H - dh) / 2;
+    ctx.drawImage(tmpCanvas, pxMinX, pxMinY, rw, rh, dx, dy, dw, dh);
+    const norm = ctx.getImageData(0, 0, CANVAS_W, CANVAS_H).data;
+    const bits = new Uint8Array(CANVAS_W * CANVAS_H);
+    let count = 0;
+    for (let i = 0; i < bits.length; i++) {
+      if (norm[i * 4 + 3] >= 75) {
+        bits[i] = 1;
+        count++;
+      }
+    }
+    if (count < 8) return null;
+    return { bits, dilated: dilateBits(bits), count, aspect };
+  }
+  function rasterizeFontCharToBits(ch, font) {
+    const ctx = getCtx();
+    if (!ctx) return null;
+    const tmpW = 48;
+    const tmpH = 48;
+    const tmpCanvas = document.createElement("canvas");
+    tmpCanvas.width = tmpW;
+    tmpCanvas.height = tmpH;
+    const tctx = tmpCanvas.getContext("2d", { willReadFrequently: true });
+    if (!tctx) return null;
+    tctx.clearRect(0, 0, tmpW, tmpH);
+    tctx.fillStyle = "#000";
+    tctx.font = font;
+    tctx.textAlign = "center";
+    tctx.textBaseline = "middle";
+    tctx.fillText(ch, tmpW / 2, tmpH / 2);
+    const img = tctx.getImageData(0, 0, tmpW, tmpH).data;
+    let pxMinX = tmpW;
+    let pxMaxX = -1;
+    let pxMinY = tmpH;
+    let pxMaxY = -1;
+    for (let y = 0; y < tmpH; y++) {
+      for (let x = 0; x < tmpW; x++) {
+        if (img[(y * tmpW + x) * 4 + 3] >= 80) {
+          if (x < pxMinX) pxMinX = x;
+          if (x > pxMaxX) pxMaxX = x;
+          if (y < pxMinY) pxMinY = y;
+          if (y > pxMaxY) pxMaxY = y;
+        }
+      }
+    }
+    if (pxMaxX < pxMinX || pxMaxY < pxMinY) return null;
+    const rw = pxMaxX - pxMinX + 1;
+    const rh = pxMaxY - pxMinY + 1;
+    const aspect = rw / rh;
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    const scale = Math.min(INNER_W / rw, INNER_H / rh);
+    const dw = rw * scale;
+    const dh = rh * scale;
+    const dx = (CANVAS_W - dw) / 2;
+    const dy = (CANVAS_H - dh) / 2;
+    ctx.drawImage(tmpCanvas, pxMinX, pxMinY, rw, rh, dx, dy, dw, dh);
+    const norm = ctx.getImageData(0, 0, CANVAS_W, CANVAS_H).data;
+    const bits = new Uint8Array(CANVAS_W * CANVAS_H);
+    let count = 0;
+    for (let i = 0; i < bits.length; i++) {
+      if (norm[i * 4 + 3] >= 75) {
+        bits[i] = 1;
+        count++;
+      }
+    }
+    if (count < 8) return null;
+    return { bits, dilated: dilateBits(bits), count, aspect };
+  }
+  function getTemplates() {
+    if (templates) return templates;
+    const out = [];
+    for (const g of SONGSTERR_KNOWN_GLYPHS) {
+      const subs = splitSubpaths(g.d);
+      if (subs.length === 0) continue;
+      const minX = Math.min(...subs.map((s) => s.minX));
+      const minY = Math.min(...subs.map((s) => s.minY));
+      const maxX = Math.max(...subs.map((s) => s.maxX));
+      const maxY = Math.max(...subs.map((s) => s.maxY));
+      const r = rasterizePathToBits(g.d, { minX, minY, w: maxX - minX, h: maxY - minY });
+      if (r) {
+        out.push({
+          char: g.char,
+          holes: g.holes,
+          aspect: r.aspect,
+          bits: r.bits,
+          dilated: r.dilated,
+          count: r.count,
+          bonus: 0.04
+        });
+      }
+    }
+    const expectedHoles = {
+      "0": 1,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 1,
+      "5": 0,
+      "6": 1,
+      "7": 0,
+      "8": 2,
+      "9": 1,
+      X: 0
+    };
+    const fonts = [
+      "700 28px Arial, Helvetica, sans-serif",
+      '700 28px "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif',
+      "800 28px sans-serif"
+    ];
+    for (const ch of Object.keys(expectedHoles)) {
+      for (const font of fonts) {
+        const r = rasterizeFontCharToBits(ch, font);
+        if (!r) continue;
+        out.push({
+          char: ch,
+          holes: expectedHoles[ch],
+          aspect: r.aspect,
+          bits: r.bits,
+          dilated: r.dilated,
+          count: r.count,
+          bonus: 0
+        });
+      }
+    }
+    templates = out;
+    return out;
+  }
+  function splitSubpaths(d) {
+    const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g);
+    if (!tokens) return [];
+    const results = [];
+    let i = 0;
+    let cmd = "";
+    let cx = 0;
+    let cy = 0;
+    let startX = 0;
+    let startY = 0;
+    let curParts = [];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const includePt = (x, y) => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+    const flush = () => {
+      if (curParts.length > 0 && Number.isFinite(minX)) {
+        const w = maxX - minX;
+        const h = maxY - minY;
+        results.push({
+          d: curParts.join(" "),
+          minX,
+          minY,
+          maxX,
+          maxY,
+          w,
+          h,
+          cx: (minX + maxX) / 2,
+          cy: (minY + maxY) / 2,
+          area: w * h
+        });
+      }
+      curParts = [];
+      minX = Infinity;
+      minY = Infinity;
+      maxX = -Infinity;
+      maxY = -Infinity;
+    };
+    const num = () => {
+      const v = parseFloat(tokens[i++]);
+      return Number.isFinite(v) ? v : 0;
+    };
+    while (i < tokens.length) {
+      if (/^[a-zA-Z]$/.test(tokens[i])) {
+        cmd = tokens[i++];
+      }
+      switch (cmd) {
+        case "M": {
+          flush();
+          cx = num();
+          cy = num();
+          startX = cx;
+          startY = cy;
+          includePt(cx, cy);
+          curParts.push(`M ${cx} ${cy}`);
+          cmd = "L";
+          break;
+        }
+        case "m": {
+          flush();
+          cx += num();
+          cy += num();
+          startX = cx;
+          startY = cy;
+          includePt(cx, cy);
+          curParts.push(`M ${cx} ${cy}`);
+          cmd = "l";
+          break;
+        }
+        case "L": {
+          cx = num();
+          cy = num();
+          includePt(cx, cy);
+          curParts.push(`L ${cx} ${cy}`);
+          break;
+        }
+        case "l": {
+          const dx = num();
+          const dy = num();
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`l ${dx} ${dy}`);
+          break;
+        }
+        case "H": {
+          cx = num();
+          includePt(cx, cy);
+          curParts.push(`H ${cx}`);
+          break;
+        }
+        case "h": {
+          const dx = num();
+          cx += dx;
+          includePt(cx, cy);
+          curParts.push(`h ${dx}`);
+          break;
+        }
+        case "V": {
+          cy = num();
+          includePt(cx, cy);
+          curParts.push(`V ${cy}`);
+          break;
+        }
+        case "v": {
+          const dy = num();
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`v ${dy}`);
+          break;
+        }
+        case "C": {
+          const x1 = num();
+          const y1 = num();
+          const x2 = num();
+          const y2 = num();
+          cx = num();
+          cy = num();
+          includePt(x1, y1);
+          includePt(x2, y2);
+          includePt(cx, cy);
+          curParts.push(`C ${x1} ${y1} ${x2} ${y2} ${cx} ${cy}`);
+          break;
+        }
+        case "c": {
+          const dx1 = num();
+          const dy1 = num();
+          const dx2 = num();
+          const dy2 = num();
+          const dx = num();
+          const dy = num();
+          includePt(cx + dx1, cy + dy1);
+          includePt(cx + dx2, cy + dy2);
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`c ${dx1} ${dy1} ${dx2} ${dy2} ${dx} ${dy}`);
+          break;
+        }
+        case "S": {
+          const x2 = num();
+          const y2 = num();
+          cx = num();
+          cy = num();
+          includePt(x2, y2);
+          includePt(cx, cy);
+          curParts.push(`S ${x2} ${y2} ${cx} ${cy}`);
+          break;
+        }
+        case "s": {
+          const dx2 = num();
+          const dy2 = num();
+          const dx = num();
+          const dy = num();
+          includePt(cx + dx2, cy + dy2);
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`s ${dx2} ${dy2} ${dx} ${dy}`);
+          break;
+        }
+        case "Q": {
+          const x1 = num();
+          const y1 = num();
+          cx = num();
+          cy = num();
+          includePt(x1, y1);
+          includePt(cx, cy);
+          curParts.push(`Q ${x1} ${y1} ${cx} ${cy}`);
+          break;
+        }
+        case "q": {
+          const dx1 = num();
+          const dy1 = num();
+          const dx = num();
+          const dy = num();
+          includePt(cx + dx1, cy + dy1);
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`q ${dx1} ${dy1} ${dx} ${dy}`);
+          break;
+        }
+        case "T": {
+          cx = num();
+          cy = num();
+          includePt(cx, cy);
+          curParts.push(`T ${cx} ${cy}`);
+          break;
+        }
+        case "t": {
+          const dx = num();
+          const dy = num();
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`t ${dx} ${dy}`);
+          break;
+        }
+        case "A": {
+          const rx = num();
+          const ry = num();
+          const rot = num();
+          const large = num();
+          const sweep = num();
+          const nx = num();
+          const ny = num();
+          includePt((cx + nx) / 2, (cy + ny) / 2);
+          cx = nx;
+          cy = ny;
+          includePt(cx, cy);
+          curParts.push(`A ${rx} ${ry} ${rot} ${large} ${sweep} ${nx} ${ny}`);
+          break;
+        }
+        case "a": {
+          const rx = num();
+          const ry = num();
+          const rot = num();
+          const large = num();
+          const sweep = num();
+          const dx = num();
+          const dy = num();
+          cx += dx;
+          cy += dy;
+          includePt(cx, cy);
+          curParts.push(`a ${rx} ${ry} ${rot} ${large} ${sweep} ${dx} ${dy}`);
+          break;
+        }
+        case "Z":
+        case "z": {
+          cx = startX;
+          cy = startY;
+          curParts.push("Z");
+          flush();
+          break;
+        }
+        default: {
+          i++;
+          break;
+        }
+      }
+    }
+    flush();
+    return results;
+  }
+  function groupGlyphSubpaths(subpaths) {
+    const valid = subpaths.filter((s) => s.h >= 2.2 && s.h <= 24 && s.w >= 1.2 && s.w <= 18);
+    valid.sort((a, b) => b.area - a.area);
+    const groups = [];
+    for (const sub of valid) {
+      let parent = null;
+      for (const g of groups) {
+        const o = g.outer;
+        if (sub.cx >= o.minX - 0.5 && sub.cx <= o.maxX + 0.5 && sub.cy >= o.minY - 0.5 && sub.cy <= o.maxY + 0.5 && sub.area < o.area * 0.72) {
+          parent = g;
+          break;
+        }
+      }
+      if (parent) {
+        parent.holes.push(sub);
+        parent.subpaths.push(sub);
+        parent.combinedD += " " + sub.d;
+      } else {
+        if (sub.h < 5.5) continue;
+        groups.push({
+          outer: sub,
+          holes: [],
+          subpaths: [sub],
+          combinedD: sub.d
+        });
+      }
+    }
+    return groups;
+  }
+  function classifyGlyph(group) {
+    const o = group.outer;
+    const rast = rasterizePathToBits(group.combinedD, o);
+    if (!rast) return null;
+    const tpls = getTemplates();
+    const holeCount = group.holes.length;
+    const firstHole = group.holes[0];
+    const holeRelY = firstHole ? (firstHole.cy - o.minY) / Math.max(1, o.h) : -1;
+    const holeHeightRatio = firstHole ? firstHole.h / Math.max(1, o.h) : 0;
+    let bestChar = "";
+    let bestScore = -1;
+    for (const tpl of tpls) {
+      let hitA = 0;
+      let hitB = 0;
+      const len = rast.bits.length;
+      for (let k = 0; k < len; k++) {
+        if (rast.bits[k] && tpl.dilated[k]) hitA++;
+        if (tpl.bits[k] && rast.dilated[k]) hitB++;
+      }
+      const softF1 = (hitA / rast.count + hitB / tpl.count) / 2;
+      let exactInter = 0;
+      for (let k = 0; k < len; k++) {
+        if (rast.bits[k] && tpl.bits[k]) exactInter++;
+      }
+      const exactIoU = exactInter / (rast.count + tpl.count - exactInter);
+      let score = softF1 * 0.62 + exactIoU * 0.38 + tpl.bonus;
+      const aspectDiff = Math.abs(rast.aspect - tpl.aspect);
+      score -= aspectDiff * 0.35;
+      if (holeCount === tpl.holes) {
+        score += 0.16;
+      } else if (Math.abs(holeCount - tpl.holes) === 1) {
+        score -= 0.14;
+      } else {
+        score -= 0.3;
+      }
+      if (holeCount >= 2 && tpl.char === "8") {
+        score += 0.2;
+      } else if (holeCount === 1) {
+        if (tpl.char === "6" && holeRelY > 0.56) score += 0.18;
+        if (tpl.char === "9" && holeRelY < 0.44) score += 0.18;
+        if (tpl.char === "0" && holeRelY >= 0.42 && holeRelY <= 0.58 && holeHeightRatio >= 0.45) {
+          score += 0.18;
+        }
+        if (tpl.char === "4" && holeRelY >= 0.34 && holeRelY <= 0.62 && holeHeightRatio < 0.48) {
+          score += 0.08;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestChar = tpl.char;
+      }
+    }
+    if (bestScore < 0.52) return null;
+    return { char: bestChar, score: bestScore };
+  }
+  const pathCache = /* @__PURE__ */ new WeakMap();
+  function recognizeFretGlyphsFromPath(pathEl) {
+    const d = pathEl.getAttribute("d") || "";
+    if (!d) return [];
+    const cached = pathCache.get(pathEl);
+    if (cached && cached.d === d) return cached.glyphs;
+    const subpaths = splitSubpaths(d);
+    const groups = groupGlyphSubpaths(subpaths);
+    const glyphs = [];
+    for (const g of groups) {
+      const cls = classifyGlyph(g);
+      if (!cls) continue;
+      glyphs.push({
+        localX: g.outer.cx,
+        localY: g.outer.cy,
+        width: g.outer.w,
+        height: g.outer.h,
+        char: cls.char,
+        score: cls.score
+      });
+    }
+    pathCache.set(pathEl, { d, glyphs });
+    return glyphs;
+  }
   function isElementVisible(el) {
     const style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
@@ -1695,10 +2277,116 @@ button.on {
     }
     const stringYs = bestGroup;
     const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
-    const yTolerance = Math.max(stringGap * 0.62, 5);
-    const pmRanges = [];
     const topY = stringYs[0];
     const bottomY = stringYs[stringYs.length - 1];
+    const rects = svgs.map((s) => s.getBoundingClientRect());
+    return {
+      svgs,
+      stringYs,
+      stringGap,
+      top: topY,
+      bottom: bottomY,
+      left: Math.min(...rects.map((r) => r.left)),
+      right: Math.max(...rects.map((r) => r.right)),
+      beats: []
+    };
+  }
+  function extractVoicePathNotes(svgs, stringYs, stringGap, pmRanges) {
+    const voicePaths = [];
+    for (const svg of svgs) {
+      const direct = Array.from(svg.querySelectorAll("path[data-notes-measure]"));
+      if (direct.length > 0) {
+        voicePaths.push(...direct);
+      } else {
+        const byClass = Array.from(svg.querySelectorAll('path[class*="voice" i]'));
+        voicePaths.push(...byClass);
+      }
+    }
+    if (voicePaths.length === 0) return [];
+    const perString = Array.from({ length: stringYs.length }, () => []);
+    const yTol = Math.max(stringGap * 0.48, 4.5);
+    for (const pathEl of voicePaths) {
+      const ctm = pathEl.getScreenCTM();
+      if (!ctm) continue;
+      const scaleX = Math.hypot(ctm.a, ctm.b) || 1;
+      const scaleY = Math.hypot(ctm.c, ctm.d) || 1;
+      const glyphs = recognizeFretGlyphsFromPath(pathEl);
+      for (const g of glyphs) {
+        const cx = ctm.a * g.localX + ctm.c * g.localY + ctm.e;
+        const cy = ctm.b * g.localX + ctm.d * g.localY + ctm.f;
+        const screenW = g.width * scaleX;
+        const screenH = g.height * scaleY;
+        if (screenH < stringGap * 0.42 || screenH > stringGap * 1.45) continue;
+        let bestS = -1;
+        let bestDist = Infinity;
+        for (let s = 0; s < stringYs.length; s++) {
+          const d = Math.abs(cy - stringYs[s]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestS = s;
+          }
+        }
+        if (bestS === -1 || bestDist > yTol) continue;
+        perString[bestS].push({
+          stringIndex: bestS,
+          cx,
+          w: screenW,
+          h: screenH,
+          char: g.char
+        });
+      }
+    }
+    const rawNotes = [];
+    for (let s = 0; s < perString.length; s++) {
+      const list = perString[s].sort((a, b) => a.cx - b.cx);
+      let i = 0;
+      while (i < list.length) {
+        const cur = list[i];
+        const nxt = list[i + 1];
+        if (nxt && (cur.char === "1" || cur.char === "2") && /^\d$/.test(nxt.char)) {
+          const curRight = cur.cx + cur.w / 2;
+          const nxtLeft = nxt.cx - nxt.w / 2;
+          const gap = nxtLeft - curRight;
+          const centerDist = nxt.cx - cur.cx;
+          const combinedVal = parseInt(cur.char + nxt.char, 10);
+          if (combinedVal >= 10 && combinedVal <= 24 && gap <= Math.max(4.5, cur.h * 0.45) && centerDist <= Math.max(cur.w, nxt.w) * 1.85) {
+            const midX = (cur.cx + nxt.cx) / 2;
+            const isPalmMute2 = pmRanges.some((r) => midX >= r.startX && midX <= r.endX);
+            rawNotes.push({
+              x: midX,
+              note: {
+                stringIndex: s,
+                fret: combinedVal,
+                isDead: false,
+                isPalmMute: isPalmMute2
+              }
+            });
+            i += 2;
+            continue;
+          }
+        }
+        const isDead = cur.char === "X";
+        const fret = isDead ? 0 : parseInt(cur.char, 10);
+        const isPalmMute = pmRanges.some((r) => cur.cx >= r.startX && cur.cx <= r.endX);
+        rawNotes.push({
+          x: cur.cx,
+          note: {
+            stringIndex: s,
+            fret: Number.isFinite(fret) ? fret : 0,
+            isDead,
+            isPalmMute
+          }
+        });
+        i += 1;
+      }
+    }
+    return rawNotes;
+  }
+  function populateRowBeats(row) {
+    const { svgs, stringYs, stringGap } = row;
+    const topY = stringYs[0];
+    const textEntries = collectTextEntries(svgs);
+    const pmRanges = [];
     for (const t of textEntries) {
       if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5.5) {
         pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 120 });
@@ -1720,36 +2408,39 @@ button.on {
         }
       }
     }
-    const rawNotes = [];
-    for (const t of textEntries) {
-      const parsed = parseFretText(t.text);
-      if (!parsed) continue;
-      if (t.rect.height > stringGap * 4.2) continue;
-      let bestS = -1;
-      let bestDist = Infinity;
-      for (let s = 0; s < stringYs.length; s++) {
-        const d = Math.abs(t.cy - stringYs[s]);
-        if (d < bestDist) {
-          bestDist = d;
-          bestS = s;
+    let rawNotes = extractVoicePathNotes(svgs, stringYs, stringGap, pmRanges);
+    if (rawNotes.length === 0) {
+      const yTolerance = Math.max(stringGap * 0.52, 4.5);
+      for (const t of textEntries) {
+        const parsed = parseFretText(t.text);
+        if (!parsed) continue;
+        if (t.rect.height > stringGap * 4.2) continue;
+        let bestS = -1;
+        let bestDist = Infinity;
+        for (let s = 0; s < stringYs.length; s++) {
+          const d = Math.abs(t.cy - stringYs[s]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestS = s;
+          }
         }
+        if (bestS === -1) continue;
+        const strY = stringYs[bestS];
+        const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
+        if (bestDist > yTolerance && !spansString) continue;
+        if (bestS === 0 && t.cy < topY - stringGap * 0.5) continue;
+        const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
+        rawNotes.push({
+          x: t.cx,
+          note: {
+            stringIndex: bestS,
+            fret: parsed.fret,
+            isDead: parsed.isDead,
+            isTieDestination: parsed.isGhost,
+            isPalmMute
+          }
+        });
       }
-      if (bestS === -1) continue;
-      const strY = stringYs[bestS];
-      const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
-      if (bestDist > yTolerance && !spansString) continue;
-      if (bestS === 0 && t.cy < topY - stringGap * 0.55) continue;
-      const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
-      rawNotes.push({
-        x: t.cx,
-        note: {
-          stringIndex: bestS,
-          fret: parsed.fret,
-          isDead: parsed.isDead,
-          isTieDestination: parsed.isGhost,
-          isPalmMute
-        }
-      });
     }
     rawNotes.sort((a, b) => a.x - b.x);
     const xThreshold = Math.max(9, stringGap * 0.72);
@@ -1769,17 +2460,7 @@ button.on {
         });
       }
     }
-    const rects = svgs.map((s) => s.getBoundingClientRect());
-    return {
-      svgs,
-      stringYs,
-      stringGap,
-      top: topY,
-      bottom: bottomY,
-      left: Math.min(...rects.map((r) => r.left)),
-      right: Math.max(...rects.map((r) => r.right)),
-      beats
-    };
+    row.beats = beats;
   }
   function collectTabRows() {
     const canvasCount = document.querySelectorAll("canvas").length;
@@ -1865,9 +2546,18 @@ button.on {
     }));
     const parent = row.svgs[0]?.parentElement;
     const parentChildTags = parent ? Array.from(parent.children).slice(0, 12).map((c) => `${c.tagName.toLowerCase()}.${classNameOf(c).slice(0, 24)}`) : [];
+    let voicePathCount = 0;
+    for (const svg of row.svgs) {
+      voicePathCount += svg.querySelectorAll('path[data-notes-measure], path[class*="voice" i]').length;
+    }
+    const firstBeats = row.beats.slice(0, 6).map(
+      (b) => `@x${Math.round(b.x)}:` + b.beat.notes.map((n) => `s${n.stringIndex + 1}=${n.isDead ? "X" : n.fret}`).join(",")
+    );
     return {
       stringYs: row.stringYs.map((y) => Math.round(y)),
       stringGap: Math.round(row.stringGap * 10) / 10,
+      voicePathCount,
+      firstBeats,
       textCount: texts.length,
       sampleRowTexts: texts.slice(0, 16).map((t) => ({
         t: t.text,
@@ -1940,12 +2630,13 @@ button.on {
         }
       }
     } else {
-      activeRowIdx = rows.findIndex((r) => r.beats.length > 0);
-      if (activeRowIdx === -1) activeRowIdx = 0;
+      activeRowIdx = 0;
     }
     const activeRow = rows[activeRowIdx];
-    const activeRowDebug = buildActiveRowDebug(activeRow);
     const nextRow = rows[activeRowIdx + 1] ?? null;
+    populateRowBeats(activeRow);
+    if (nextRow) populateRowBeats(nextRow);
+    const activeRowDebug = buildActiveRowDebug(activeRow);
     const stringCount = activeRow.stringYs.length;
     const effectiveTuning = adjustTuningForStringCount(preferredTuning, stringCount);
     const combinedBeats = [...activeRow.beats];

@@ -8,6 +8,7 @@ import {
   type SimpleBeat,
   type SimpleNote,
 } from '../guide/core';
+import { recognizeFretGlyphsFromPath } from './svgFretOcr';
 
 export interface PositionedBeat {
   x: number;
@@ -36,6 +37,8 @@ export interface ReaderDiagnostics {
   activeRowDebug: {
     stringYs: number[];
     stringGap: number;
+    voicePathCount: number;
+    firstBeats: string[];
     textCount: number;
     sampleRowTexts: Array<{ t: string; x: number; y: number; h: number }>;
     fretLikeTexts: Array<{ t: string; x: number; y: number; h: number }>;
@@ -579,7 +582,8 @@ function collectTextEntries(svgs: SVGSVGElement[]): Array<{ text: string; cx: nu
 }
 
 /**
- * 1つのタブ段(同じ Y 帯に並ぶ SVG 群)から、弦 Y 座標と各拍のノートを抽出する。
+ * 1つのタブ段(同じ Y 帯に並ぶ SVG 群)から、弦 Y 座標と領域だけを高速抽出する。
+ * 拍(ノート)の解析はアクティブ行と次行のみ遅延実行して iPad でも軽快に保つ。
  */
 function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
   const rawYs = collectHorizontalLineYs(svgs);
@@ -611,13 +615,166 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
 
   const stringYs = bestGroup;
   const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
-  const yTolerance = Math.max(stringGap * 0.62, 5);
-
-  // パームミュート (P.M.) の X 範囲を検出
-  const pmRanges: Array<{ startX: number; endX: number }> = [];
   const topY = stringYs[0];
   const bottomY = stringYs[stringYs.length - 1];
 
+  const rects = svgs.map((s) => s.getBoundingClientRect());
+  return {
+    svgs,
+    stringYs,
+    stringGap,
+    top: topY,
+    bottom: bottomY,
+    left: Math.min(...rects.map((r) => r.left)),
+    right: Math.max(...rects.map((r) => r.right)),
+    beats: [],
+  };
+}
+
+/**
+ * Songsterr の <path data-notes-measure="..."> からベクターグリフ OCR でノートを抽出する。
+ */
+function extractVoicePathNotes(
+  svgs: SVGSVGElement[],
+  stringYs: number[],
+  stringGap: number,
+  pmRanges: Array<{ startX: number; endX: number }>
+): Array<{ x: number; note: SimpleNote }> {
+  const voicePaths: SVGPathElement[] = [];
+  for (const svg of svgs) {
+    const direct = Array.from(svg.querySelectorAll<SVGPathElement>('path[data-notes-measure]'));
+    if (direct.length > 0) {
+      voicePaths.push(...direct);
+    } else {
+      // 属性名が変わった場合のフォールバック: class に voice を含む path
+      const byClass = Array.from(svg.querySelectorAll<SVGPathElement>('path[class*="voice" i]'));
+      voicePaths.push(...byClass);
+    }
+  }
+
+  if (voicePaths.length === 0) return [];
+
+  interface MappedChar {
+    stringIndex: number;
+    cx: number;
+    w: number;
+    h: number;
+    char: string;
+  }
+
+  const perString: MappedChar[][] = Array.from({ length: stringYs.length }, () => []);
+  const yTol = Math.max(stringGap * 0.48, 4.5);
+
+  for (const pathEl of voicePaths) {
+    const ctm = pathEl.getScreenCTM();
+    if (!ctm) continue;
+    const scaleX = Math.hypot(ctm.a, ctm.b) || 1;
+    const scaleY = Math.hypot(ctm.c, ctm.d) || 1;
+    const glyphs = recognizeFretGlyphsFromPath(pathEl);
+
+    for (const g of glyphs) {
+      const cx = ctm.a * g.localX + ctm.c * g.localY + ctm.e;
+      const cy = ctm.b * g.localX + ctm.d * g.localY + ctm.f;
+      const screenW = g.width * scaleX;
+      const screenH = g.height * scaleY;
+
+      // 極端に大きすぎる/小さすぎる図形を除外
+      if (screenH < stringGap * 0.42 || screenH > stringGap * 1.45) continue;
+
+      let bestS = -1;
+      let bestDist = Infinity;
+      for (let s = 0; s < stringYs.length; s++) {
+        const d = Math.abs(cy - stringYs[s]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = s;
+        }
+      }
+      if (bestS === -1 || bestDist > yTol) continue;
+
+      perString[bestS].push({
+        stringIndex: bestS,
+        cx,
+        w: screenW,
+        h: screenH,
+        char: g.char,
+      });
+    }
+  }
+
+  // 同じ弦上で隣り合う 2文字を 2桁フレット (10〜24) に結合
+  const rawNotes: Array<{ x: number; note: SimpleNote }> = [];
+  for (let s = 0; s < perString.length; s++) {
+    const list = perString[s].sort((a, b) => a.cx - b.cx);
+    let i = 0;
+    while (i < list.length) {
+      const cur = list[i];
+      const nxt = list[i + 1];
+
+      if (
+        nxt &&
+        (cur.char === '1' || cur.char === '2') &&
+        /^\d$/.test(nxt.char)
+      ) {
+        const curRight = cur.cx + cur.w / 2;
+        const nxtLeft = nxt.cx - nxt.w / 2;
+        const gap = nxtLeft - curRight;
+        const centerDist = nxt.cx - cur.cx;
+        const combinedVal = parseInt(cur.char + nxt.char, 10);
+
+        if (
+          combinedVal >= 10 &&
+          combinedVal <= 24 &&
+          gap <= Math.max(4.5, cur.h * 0.45) &&
+          centerDist <= Math.max(cur.w, nxt.w) * 1.85
+        ) {
+          const midX = (cur.cx + nxt.cx) / 2;
+          const isPalmMute = pmRanges.some((r) => midX >= r.startX && midX <= r.endX);
+          rawNotes.push({
+            x: midX,
+            note: {
+              stringIndex: s,
+              fret: combinedVal,
+              isDead: false,
+              isPalmMute,
+            },
+          });
+          i += 2;
+          continue;
+        }
+      }
+
+      const isDead = cur.char === 'X';
+      const fret = isDead ? 0 : parseInt(cur.char, 10);
+      const isPalmMute = pmRanges.some((r) => cur.cx >= r.startX && cur.cx <= r.endX);
+      rawNotes.push({
+        x: cur.cx,
+        note: {
+          stringIndex: s,
+          fret: Number.isFinite(fret) ? fret : 0,
+          isDead,
+          isPalmMute,
+        },
+      });
+      i += 1;
+    }
+  }
+
+  return rawNotes;
+}
+
+/**
+ * 指定された TabRow の拍リスト (beats) を抽出して埋める。
+ * 1) Songsterr 本番の <path data-notes-measure> ベクター OCR を優先
+ * 2) 該当パスが無ければ <text> ベース (デモ・互換 SVG) にフォールバック
+ */
+function populateRowBeats(row: TabRow): void {
+  const { svgs, stringYs, stringGap } = row;
+  const topY = stringYs[0];
+  const textEntries = collectTextEntries(svgs);
+
+  // パームミュート (P.M.) の X 範囲を検出
+  const pmRanges: Array<{ startX: number; endX: number }> = [];
   for (const t of textEntries) {
     if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5.5) {
       pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 120 });
@@ -641,41 +798,44 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
     }
   }
 
-  const rawNotes: Array<{ x: number; note: SimpleNote }> = [];
-  for (const t of textEntries) {
-    const parsed = parseFretText(t.text);
-    if (!parsed) continue;
-    // 極端に大きい文字 (拍子記号等) のみ除外。SVG text の line-box 高さを考慮し 4.2x まで許容
-    if (t.rect.height > stringGap * 4.2) continue;
+  // 1. Songsterr ベクターパス OCR
+  let rawNotes = extractVoicePathNotes(svgs, stringYs, stringGap, pmRanges);
 
-    let bestS = -1;
-    let bestDist = Infinity;
-    for (let s = 0; s < stringYs.length; s++) {
-      const d = Math.abs(t.cy - stringYs[s]);
-      if (d < bestDist) {
-        bestDist = d;
-        bestS = s;
+  // 2. <text> ベースへのフォールバック (互換 SVG / デモページ用)
+  if (rawNotes.length === 0) {
+    const yTolerance = Math.max(stringGap * 0.52, 4.5);
+    for (const t of textEntries) {
+      const parsed = parseFretText(t.text);
+      if (!parsed) continue;
+      if (t.rect.height > stringGap * 4.2) continue;
+
+      let bestS = -1;
+      let bestDist = Infinity;
+      for (let s = 0; s < stringYs.length; s++) {
+        const d = Math.abs(t.cy - stringYs[s]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = s;
+        }
       }
+      if (bestS === -1) continue;
+      const strY = stringYs[bestS];
+      const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
+      if (bestDist > yTolerance && !spansString) continue;
+      if (bestS === 0 && t.cy < topY - stringGap * 0.5) continue;
+
+      const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
+      rawNotes.push({
+        x: t.cx,
+        note: {
+          stringIndex: bestS,
+          fret: parsed.fret,
+          isDead: parsed.isDead,
+          isTieDestination: parsed.isGhost,
+          isPalmMute,
+        },
+      });
     }
-    if (bestS === -1) continue;
-    const strY = stringYs[bestS];
-    const spansString = t.rect.top <= strY + 2 && t.rect.bottom >= strY - 2;
-    if (bestDist > yTolerance && !spansString) continue;
-
-    // 弦のすぐ上にある小節番号 (topY より明確に上) を誤認しないよう除外
-    if (bestS === 0 && t.cy < topY - stringGap * 0.55) continue;
-
-    const isPalmMute = pmRanges.some((r) => t.cx >= r.startX && t.cx <= r.endX);
-    rawNotes.push({
-      x: t.cx,
-      note: {
-        stringIndex: bestS,
-        fret: parsed.fret,
-        isDead: parsed.isDead,
-        isTieDestination: parsed.isGhost,
-        isPalmMute,
-      },
-    });
   }
 
   rawNotes.sort((a, b) => a.x - b.x);
@@ -698,17 +858,7 @@ function parseTabRow(svgs: SVGSVGElement[]): TabRow | null {
     }
   }
 
-  const rects = svgs.map((s) => s.getBoundingClientRect());
-  return {
-    svgs,
-    stringYs,
-    stringGap,
-    top: topY,
-    bottom: bottomY,
-    left: Math.min(...rects.map((r) => r.left)),
-    right: Math.max(...rects.map((r) => r.right)),
-    beats,
-  };
+  row.beats = beats;
 }
 
 /**
@@ -828,9 +978,19 @@ function buildActiveRowDebug(row: TabRow): ReaderDiagnostics['activeRowDebug'] {
         .slice(0, 12)
         .map((c) => `${c.tagName.toLowerCase()}.${classNameOf(c).slice(0, 24)}`)
     : [];
+  let voicePathCount = 0;
+  for (const svg of row.svgs) {
+    voicePathCount += svg.querySelectorAll('path[data-notes-measure], path[class*="voice" i]').length;
+  }
+  const firstBeats = row.beats.slice(0, 6).map((b) =>
+    `@x${Math.round(b.x)}:` +
+    b.beat.notes.map((n) => `s${n.stringIndex + 1}=${n.isDead ? 'X' : n.fret}`).join(',')
+  );
   return {
     stringYs: row.stringYs.map((y) => Math.round(y)),
     stringGap: Math.round(row.stringGap * 10) / 10,
+    voicePathCount,
+    firstBeats,
     textCount: texts.length,
     sampleRowTexts: texts.slice(0, 16).map((t) => ({
       t: t.text,
@@ -913,13 +1073,17 @@ export function readSongsterrState(preferredTuning: number[]): SongsterrReadSnap
       }
     }
   } else {
-    activeRowIdx = rows.findIndex((r) => r.beats.length > 0);
-    if (activeRowIdx === -1) activeRowIdx = 0;
+    activeRowIdx = 0;
   }
 
   const activeRow = rows[activeRowIdx];
-  const activeRowDebug = buildActiveRowDebug(activeRow);
   const nextRow = rows[activeRowIdx + 1] ?? null;
+
+  // アクティブ行と次行のみ遅延 OCR 解析 (キャッシュにより2フレーム目以降は高速)
+  populateRowBeats(activeRow);
+  if (nextRow) populateRowBeats(nextRow);
+
+  const activeRowDebug = buildActiveRowDebug(activeRow);
   const stringCount = activeRow.stringYs.length;
   const effectiveTuning = adjustTuningForStringCount(preferredTuning, stringCount);
 
