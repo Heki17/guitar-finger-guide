@@ -334,6 +334,77 @@ button:disabled { opacity: 0.4; cursor: default; }
   color: var(--muted);
 }
 
+.guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-section h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.section-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px 16px;
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s;
+}
+.dropzone:hover,
+.dropzone.active {
+  border-color: var(--accent);
+  background: rgba(245, 197, 24, 0.08);
+}
+.dropzone-icon {
+  font-size: 26px;
+}
+.dropzone-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dropzone-formats {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.notice-box {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+.notice-box strong {
+  display: block;
+  color: #7dd3fc;
+  margin-bottom: 4px;
+}
+.notice-box p {
+  margin: 0;
+}
+.modal-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
 .url-form, .search-form {
   display: flex;
   flex-direction: column;

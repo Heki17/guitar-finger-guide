@@ -3,7 +3,6 @@ import { useAlphaTab, type TrackMix } from './player/useAlphaTab';
 import { TrackList } from './components/TrackList';
 import { GuidePanel } from './components/GuidePanel';
 import { SongsterrModal } from './components/SongsterrModal';
-import { loadSongsterrAsAlphaTex } from './songsterr/api';
 import { SAMPLE_TEX } from './guide/sample';
 
 function fmt(ms: number) {
@@ -25,28 +24,8 @@ export default function App() {
   const [mixes, setMixes] = useState<TrackMix[]>([]);
   const [dragOver, setDragOver] = useState(false);
 
-  // Songsterr モーダル
+  // 譜面読み込み・Songsterr 案内モーダル
   const [songsterrOpen, setSongsterrOpen] = useState(false);
-  const [songsterrLoading, setSongsterrLoading] = useState(false);
-  const [songsterrStatus, setSongsterrStatus] = useState('');
-  const [songsterrError, setSongsterrError] = useState<string | null>(null);
-
-  const handleLoadSongsterr = async (urlOrId: string) => {
-    setSongsterrLoading(true);
-    setSongsterrStatus('Songsterr から曲データを取得中…');
-    setSongsterrError(null);
-    try {
-      const { tex } = await loadSongsterrAsAlphaTex(urlOrId, (status) => {
-        setSongsterrStatus(status);
-      });
-      at.loadTex(tex);
-      setSongsterrOpen(false);
-    } catch (err) {
-      setSongsterrError(String((err as Error)?.message || err));
-    } finally {
-      setSongsterrLoading(false);
-    }
-  };
 
   // 起動時にサンプルを読み込む
   useEffect(() => {
@@ -191,9 +170,9 @@ export default function App() {
           <button
             className="songsterr-btn"
             onClick={() => setSongsterrOpen(true)}
-            title="Songsterr から曲を検索またはURL直接指定で開く"
+            title="タブ譜ファイルの読み込み案内と Songsterr 公式サイトリンク"
           >
-            🌐 Songsterr で探す
+            🌐 曲を探す / 案内
           </button>
           <label className="file-btn">
             📂 .gp を開く
@@ -213,20 +192,13 @@ export default function App() {
           音源(SoundFont)を読み込み中… {Math.round(player.soundFontProgress * 100)}%
         </div>
       )}
-      {songsterrLoading && (
-        <div className="songsterr-banner">
-          ⏳ {songsterrStatus || 'Songsterr から曲データを読み込み中…'}
-        </div>
-      )}
-      {songsterrError && <div className="error">Songsterr エラー: {songsterrError}</div>}
       {at.error && <div className="error">読み込みエラー: {at.error}</div>}
 
       <SongsterrModal
         isOpen={songsterrOpen}
         onClose={() => setSongsterrOpen(false)}
-        onSelectSong={handleLoadSongsterr}
-        loading={songsterrLoading}
-        statusText={songsterrStatus}
+        onSelectFile={onFile}
+        onLoadSample={() => at.loadTex(SAMPLE_TEX)}
       />
 
       <div className="body">

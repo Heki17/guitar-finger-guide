@@ -1,151 +1,115 @@
 import { useState } from 'react';
-import { searchSongsterr, type SongSearchResult } from '../songsterr/api';
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onSelectSong: (urlOrId: string) => void;
-  loading: boolean;
-  statusText: string;
+  onSelectFile: (file: File) => void;
+  onLoadSample: () => void;
 }
 
-const PRESET_SONGS = [
-  { id: '22', title: 'Wonderwall', artist: 'Oasis' },
-  { id: '5194', title: 'Creeping Death', artist: 'Metallica' },
-  { id: '26', title: 'Smells Like Teen Spirit', artist: 'Nirvana' },
-  { id: '92', title: 'Stairway to Heaven', artist: 'Led Zeppelin' },
-  { id: '158', title: 'Canon Rock', artist: 'JerryC' },
-];
-
-export function SongsterrModal({ isOpen, onClose, onSelectSong, loading, statusText }: Props) {
+export function SongsterrModal({ isOpen, onClose, onSelectFile, onLoadSample }: Props) {
   const [query, setQuery] = useState('');
-  const [urlInput, setUrlInput] = useState('');
-  const [results, setResults] = useState<SongSearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchErr, setSearchErr] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSearch = async (e: React.FormEvent) => {
+  const handleOpenSongsterr = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!query.trim()) return;
-
-    setSearching(true);
-    setSearchErr(null);
-    try {
-      const list = await searchSongsterr(query);
-      setResults(list);
-      if (list.length === 0) {
-        setSearchErr('見つかりませんでした。別のキーワードを試してください。');
-      }
-    } catch (err) {
-      setSearchErr(String(err));
-    } finally {
-      setSearching(false);
-    }
+    const trimmed = query.trim();
+    const url = trimmed
+      ? `https://www.songsterr.com/?pattern=${encodeURIComponent(trimmed)}`
+      : 'https://www.songsterr.com/';
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const handleUrlSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (urlInput.trim()) {
-      onSelectSong(urlInput.trim());
-    }
+  const handleFile = (file: File | undefined) => {
+    if (!file) return;
+    onSelectFile(file);
+    onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>🌐 Songsterr から直接参照</h2>
-          <button className="close-btn" onClick={onClose} disabled={loading}>
+          <h2>🎼 譜面の読み込み・Songsterr 案内</h2>
+          <button className="close-btn" onClick={onClose} aria-label="閉じる">
             ✕
           </button>
         </div>
 
-        {loading ? (
-          <div className="modal-loading">
-            <div className="spinner" />
-            <p className="loading-status">{statusText || 'Songsterr から読み込み中…'}</p>
+        <div className="modal-body">
+          {/* 1. .gp / MusicXML 読み込み案内 */}
+          <section className="guide-section">
+            <h3>📂 手元のタブ譜ファイルを読み込む（おすすめ）</h3>
+            <p className="section-desc">
+              お手元の Guitar Pro / MusicXML ファイルを読み込むと、指ガイド・ミュートガイド・シンセ再生・パート切り替えのすべての機能で練習できます。
+            </p>
+            <label
+              className={`dropzone ${dropActive ? 'active' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDropActive(true);
+              }}
+              onDragLeave={() => setDropActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropActive(false);
+                handleFile(e.dataTransfer.files[0]);
+              }}
+            >
+              <span className="dropzone-icon">🎸</span>
+              <span className="dropzone-title">クリックしてファイルを選択、またはここにドロップ</span>
+              <span className="dropzone-formats">対応形式: .gp / .gp3 / .gp4 / .gp5 / .gpx / .musicxml / .xml / .mxl</span>
+              <input
+                type="file"
+                accept=".gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.xml,.mxl"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+                hidden
+              />
+            </label>
+          </section>
+
+          <div className="divider">
+            <span>Songsterr で探す場合</span>
           </div>
-        ) : (
-          <div className="modal-body">
-            {/* 定番曲ショートカット */}
-            <div className="preset-section">
-              <span className="preset-label">おすすめ:</span>
-              <div className="preset-pills">
-                {PRESET_SONGS.map((p) => (
-                  <button
-                    key={p.id}
-                    className="preset-pill"
-                    onClick={() => onSelectSong(p.id)}
-                    title={`${p.artist} - ${p.title}`}
-                  >
-                    🎸 {p.title} <small>({p.artist})</small>
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            {/* URL / ID 入力 */}
-            <form className="url-form" onSubmit={handleUrlSubmit}>
-              <label>Songsterr の URL または曲IDを直接入力:</label>
+          {/* 2. Songsterr 公式サイトへの案内 */}
+          <section className="guide-section">
+            <div className="notice-box">
+              <strong>ℹ️ Songsterr 直接取得について</strong>
+              <p>
+                Songsterr のアクセスポリシーにより、アプリ内からの自動検索・譜面取得は制限されています。Songsterr の曲は公式サイトまたは公式アプリで直接開いてください。
+              </p>
+            </div>
+            <form className="search-form" onSubmit={handleOpenSongsterr}>
               <div className="input-row">
                 <input
                   type="text"
-                  placeholder="https://www.songsterr.com/a/wsa/... または 5194"
-                  value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
-                />
-                <button type="submit" disabled={!urlInput.trim()}>
-                  開く
-                </button>
-              </div>
-            </form>
-
-            <div className="divider">
-              <span>または曲名で検索</span>
-            </div>
-
-            {/* 検索フォーム */}
-            <form className="search-form" onSubmit={handleSearch}>
-              <div className="input-row">
-                <input
-                  type="text"
-                  placeholder="曲名やアーティスト名 (例: Metallica, Oasis, Canon)"
+                  placeholder="曲名やアーティスト名 (空欄のままでも公式トップを開けます)"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  autoFocus
                 />
-                <button type="submit" disabled={searching || !query.trim()}>
-                  {searching ? '検索中…' : '🔍 検索'}
+                <button type="submit" className="songsterr-btn">
+                  🌐 Songsterr で開く ↗
                 </button>
               </div>
             </form>
+          </section>
 
-            {searchErr && <div className="modal-error">{searchErr}</div>}
-
-            {/* 検索結果 */}
-            <div className="search-results">
-              {results.map((song) => {
-                const guitarTracks = song.tracks.filter(
-                  (t) => t.instrumentId !== 1024 && !t.name.toLowerCase().includes('vocal')
-                );
-                return (
-                  <div key={song.songId} className="result-item" onClick={() => onSelectSong(String(song.songId))}>
-                    <div className="result-main">
-                      <div className="result-title">{song.title}</div>
-                      <div className="result-artist">{song.artist}</div>
-                    </div>
-                    <div className="result-meta">
-                      <span className="badge">{guitarTracks.length} パート</span>
-                      <button className="load-btn">読み込む</button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          {/* 3. サンプル曲ショートカット */}
+          <div className="modal-footer-actions">
+            <button
+              type="button"
+              onClick={() => {
+                onLoadSample();
+                onClose();
+              }}
+            >
+              🎵 サンプル曲（C - Am - F - G）を読み込む
+            </button>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
