@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Songsterr Finger Guide (iPad / PC)
 // @namespace    https://guitar-finger-guide.vercel.app/
-// @version      0.2.0
+// @version      0.3.0
 // @description  Songsterr のタブ譜に初心者向けの押さえる指ガイド・ミュートガイド（親指/指の腹/P.M./ブラッシング）を重ねて表示します。
 // @author       Finger Guide
 // @match        https://www.songsterr.com/*
@@ -588,18 +588,44 @@
 
 .dock {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
   z-index: 2147483640;
   background: rgba(24, 27, 34, 0.96);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border-top: 1px solid #353c4c;
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.55);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
   color: #e6e8ee;
   transition: background 0.15s ease;
+}
+.dock.pos-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  border-bottom: 1px solid #353c4c;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.dock.pos-bottom {
+  bottom: 0;
+  left: 0;
+  right: 310px;
+  border-top: 1px solid #353c4c;
+  border-right: 1px solid #353c4c;
+  border-top-right-radius: 12px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.dock.pos-float {
+  width: min(860px, calc(100vw - 24px));
+  border: 1px solid #454e63;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.dock.pos-float .bar {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.dock.pos-float .bar:active {
+  cursor: grabbing;
 }
 .dock.translucent {
   background: rgba(18, 21, 28, 0.72);
@@ -931,14 +957,14 @@ button.on {
 
 .fab {
   position: fixed;
-  right: 14px;
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  right: 16px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
   z-index: 2147483640;
   background: #f5c518;
   color: #111;
   border: none;
   border-radius: 999px;
-  padding: 10px 16px;
+  padding: 9px 15px;
   font-weight: 800;
   font-size: 13px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
@@ -946,6 +972,13 @@ button.on {
 }
 
 /* iPad 縦向き / 狭幅対応 */
+@media (max-width: 960px) {
+  .dock.pos-bottom {
+    right: 0;
+    border-right: none;
+    border-top-right-radius: 0;
+  }
+}
 @media (max-width: 820px) {
   .body {
     flex-wrap: wrap;
@@ -981,6 +1014,9 @@ button.on {
       this.shadow.appendChild(this.rootEl);
       this.rootEl.addEventListener("click", (e) => this.handleClick(e));
       this.rootEl.addEventListener("change", (e) => this.handleChange(e));
+      this.rootEl.addEventListener("pointerdown", (e) => this.handlePointerDown(e));
+      window.addEventListener("pointermove", (e) => this.handlePointerMove(e));
+      window.addEventListener("pointerup", () => this.handlePointerUp());
       document.documentElement.appendChild(this.host);
     }
     onSettingsChange;
@@ -990,6 +1026,7 @@ button.on {
     settings;
     lastRenderKey = "";
     lastSnapshot = null;
+    dragState = null;
     getSettings() {
       return this.settings;
     }
@@ -1096,19 +1133,22 @@ button.on {
         }
       }
       const chipsBarHtml = chips.length > 0 ? `<div class="chips-bar"><span class="chips-label">押さえ方:</span>${chips.join("")}</div>` : "";
+      const posLabel = this.settings.dockPosition === "top" ? "⬆ 上固定" : this.settings.dockPosition === "bottom" ? "⬇ 下(左寄)" : "✋ 自由移動";
+      const floatStyle = this.settings.dockPosition === "float" ? `style="left:${Math.max(8, Math.min(window.innerWidth - 180, this.settings.floatX))}px;top:${Math.max(8, Math.min(window.innerHeight - 100, this.settings.floatY))}px"` : "";
       this.rootEl.innerHTML = `
-      <div class="dock ${this.settings.compact ? "compact" : ""} ${this.settings.translucent ? "translucent" : ""}">
+      <div class="dock pos-${this.settings.dockPosition} ${this.settings.compact ? "compact" : ""} ${this.settings.translucent ? "translucent" : ""}" ${floatStyle}>
         <div class="bar">
-          <span class="brand">🎸 Finger Guide</span>
+          <span class="brand">${this.settings.dockPosition === "float" ? "✥ " : ""}🎸 Finger Guide</span>
           ${statusBadge}
           <div class="controls">
             <select data-action="tuning" aria-label="チューニング">${tuningOptions}</select>
+            <button data-action="cycle-pos" title="配置切替 (上固定 / 下左寄せ / ドラッグ自由移動)">${posLabel}</button>
             <button class="${this.settings.showNext ? "on" : ""}" data-action="toggle-next">次の指</button>
             <button class="${this.settings.showMuteGuide ? "on" : ""}" data-action="toggle-mute">🔇 ミュート</button>
             <button class="${this.settings.translucent ? "on" : ""}" data-action="toggle-trans">半透明</button>
             <button class="${this.settings.compact ? "on" : ""}" data-action="toggle-compact">${this.settings.compact ? "標準サイズ" : "コンパクト"}</button>
             <button class="${this.settings.showDiagnostics ? "on" : ""}" data-action="toggle-diag">🔧 診断</button>
-            <button data-action="toggle-min">▼ 隠す</button>
+            <button data-action="toggle-min">▲ 隠す</button>
           </div>
         </div>
         ${chipsBarHtml}
@@ -1146,6 +1186,10 @@ button.on {
         this.settings = { ...this.settings, compact: !this.settings.compact };
       } else if (action === "toggle-trans") {
         this.settings = { ...this.settings, translucent: !this.settings.translucent };
+      } else if (action === "cycle-pos") {
+        const order = ["top", "float", "bottom"];
+        const nextPos = order[(order.indexOf(this.settings.dockPosition) + 1) % order.length];
+        this.settings = { ...this.settings, dockPosition: nextPos };
       } else if (action === "toggle-diag") {
         this.settings = { ...this.settings, showDiagnostics: !this.settings.showDiagnostics };
       } else if (action === "cycle-demo") {
@@ -1181,6 +1225,36 @@ button.on {
       this.onSettingsChange(this.settings);
       if (this.lastSnapshot) this.update(this.lastSnapshot, true);
     }
+    handlePointerDown(e) {
+      if (this.settings.dockPosition !== "float") return;
+      const target = e.target;
+      if (!target || target.closest("button, select, input, a")) return;
+      if (!target.closest(".bar")) return;
+      this.dragState = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: this.settings.floatX,
+        origY: this.settings.floatY
+      };
+    }
+    handlePointerMove(e) {
+      if (!this.dragState) return;
+      const dx = e.clientX - this.dragState.startX;
+      const dy = e.clientY - this.dragState.startY;
+      const nextX = Math.max(8, Math.min(window.innerWidth - 180, Math.round(this.dragState.origX + dx)));
+      const nextY = Math.max(8, Math.min(window.innerHeight - 100, Math.round(this.dragState.origY + dy)));
+      this.settings = { ...this.settings, floatX: nextX, floatY: nextY };
+      const dock = this.rootEl.querySelector(".dock");
+      if (dock) {
+        dock.style.left = `${nextX}px`;
+        dock.style.top = `${nextY}px`;
+      }
+    }
+    handlePointerUp() {
+      if (!this.dragState) return;
+      this.dragState = null;
+      this.onSettingsChange(this.settings);
+    }
     destroy() {
       this.host.remove();
     }
@@ -1193,33 +1267,110 @@ button.on {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 || rect.height > 0;
   }
-  function findActiveCursor() {
-    const strategies = [
+  function classifyAccentColor(color) {
+    if (!color || color === "none" || color === "transparent") return null;
+    const m = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return null;
+    const r = Number(m[1]);
+    const g = Number(m[2]);
+    const b = Number(m[3]);
+    const a = m[4] !== void 0 ? Number(m[4]) : 1;
+    if (a < 0.25) return null;
+    if (g >= 110 && g > r + 35 && g > b + 20) return "green";
+    if (r >= 170 && r > g + 55 && r > b + 55) return "red";
+    if (b >= 150 && b > r + 45 && b > g + 15) return "blue";
+    return null;
+  }
+  function getElementAccentColor(el) {
+    const style = window.getComputedStyle(el);
+    const candidates = [
+      el.getAttribute("stroke"),
+      style.stroke,
+      style.borderColor,
+      style.borderLeftColor,
+      style.outlineColor,
+      el.getAttribute("fill"),
+      style.fill,
+      style.backgroundColor
+    ];
+    for (const c of candidates) {
+      const kind = classifyAccentColor(c);
+      if (kind && c) return { kind, raw: c };
+    }
+    return null;
+  }
+  function classNameOf(el) {
+    const c = el.className;
+    if (typeof c === "string") return c;
+    if (c && typeof c.baseVal === "string") {
+      return c.baseVal;
+    }
+    return "";
+  }
+  function findActiveCursor(rows) {
+    const vh = window.innerHeight;
+    const candidates = [];
+    let best = null;
+    const consider = (el, strategy, baseScore, colorLabel = "") => {
+      if (el.closest("#sfg-overlay-host")) return;
+      if (!isElementVisible(el)) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 26 || rect.height > 320) return;
+      if (rect.width < 1 || rect.width > 64) return;
+      if (rect.height < rect.width * 1.4 && rect.width > 16) return;
+      const inView = rect.bottom >= 0 && rect.top <= vh;
+      const centerY = (rect.top + rect.bottom) / 2;
+      let overlapsTabRow = false;
+      for (const r of rows) {
+        if (rect.bottom >= r.top - 30 && rect.top <= r.bottom + 30 && rect.left >= r.left - 30 && rect.right <= r.right + 30) {
+          overlapsTabRow = true;
+          break;
+        }
+      }
+      const score = baseScore + (inView ? 180 : 0) + (overlapsTabRow ? 260 : 0) + (rect.width <= 26 ? 40 : 0) - Math.abs(centerY - vh * 0.42) * 0.04;
+      if (candidates.length < 8) {
+        candidates.push({
+          tag: el.tagName.toLowerCase(),
+          id: el.id || "",
+          cls: classNameOf(el).slice(0, 40),
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+          x: Math.round(rect.left + rect.width / 2),
+          top: Math.round(rect.top),
+          color: colorLabel || strategy
+        });
+      }
+      if (!best || score > best.score) {
+        best = {
+          element: el,
+          x: rect.left + rect.width / 2,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+          strategy,
+          score
+        };
+      }
+    };
+    const selectorStrategies = [
       {
         name: "songsterr-use-playhead",
         selector: 'use[href*="cursor-playhead"], use[xlink\\:href*="cursor-playhead"]',
-        maxWidth: 40
+        base: 900
       },
       {
-        name: "songsterr-playhead-id",
-        selector: '[id*="cursor-playhead"], [data-testid*="playhead" i], [data-testid*="cursor" i]',
-        maxWidth: 48
+        name: "songsterr-playhead-attr",
+        selector: '[id*="cursor" i], [data-testid*="cursor" i], [data-testid*="playhead" i]',
+        base: 760
       },
       {
-        name: "alphatab-or-generic-cursor",
-        selector: '.at-cursor-beat, [class*="playhead" i], [class*="cursor" i]',
-        maxWidth: 80
-      },
-      {
-        name: "svg-id-cursor",
-        selector: 'svg [id*="cursor" i]',
-        maxWidth: 80
+        name: "generic-cursor-class",
+        selector: '.at-cursor-beat, [class*="cursor" i], [class*="playhead" i]',
+        base: 640
       }
     ];
-    const vh = window.innerHeight;
-    let best = null;
-    for (let sIdx = 0; sIdx < strategies.length; sIdx++) {
-      const st = strategies[sIdx];
+    for (const st of selectorStrategies) {
       let nodes;
       try {
         nodes = document.querySelectorAll(st.selector);
@@ -1227,32 +1378,43 @@ button.on {
         continue;
       }
       for (const el of Array.from(nodes)) {
-        if (el.closest("#sfg-overlay-host")) continue;
-        if (!isElementVisible(el)) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.height < 22 || rect.height > 460) continue;
-        if (rect.width > st.maxWidth) continue;
-        const inView = rect.bottom >= 0 && rect.top <= vh;
-        const centerY = (rect.top + rect.bottom) / 2;
-        const distFromMiddle = Math.abs(centerY - vh * 0.4);
-        const thinBonus = rect.width <= 12 ? 30 : 0;
-        const score = (10 - sIdx) * 100 + (inView ? 200 : 0) + thinBonus - distFromMiddle * 0.05;
-        if (!best || score > best.score) {
-          best = {
-            element: el,
-            x: rect.left + rect.width / 2,
-            top: rect.top,
-            bottom: rect.bottom,
-            width: rect.width,
-            height: rect.height,
-            strategy: st.name,
-            score
-          };
+        consider(el, st.name, st.base);
+      }
+      if (best && st.base >= 900) {
+        return { hit: best, candidates };
+      }
+    }
+    const searchRoots = [];
+    if (rows.length > 0) {
+      const parents = /* @__PURE__ */ new Set();
+      for (const r of rows) {
+        for (const svg of r.svgs) {
+          searchRoots.push(svg);
+          if (svg.parentElement) parents.add(svg.parentElement);
+          if (svg.parentElement?.parentElement) parents.add(svg.parentElement.parentElement);
         }
       }
-      if (best && sIdx <= 1) break;
+      for (const p of parents) searchRoots.push(p);
+    } else {
+      searchRoots.push(document.body);
     }
-    return best;
+    const visited = /* @__PURE__ */ new Set();
+    for (const root of searchRoots) {
+      const els = root.querySelectorAll("path, rect, use, line, div");
+      for (const el of Array.from(els)) {
+        if (visited.has(el) || el.closest("#sfg-overlay-host")) continue;
+        visited.add(el);
+        const rect = el.getBoundingClientRect();
+        if (rect.height < 42 || rect.height > 240) continue;
+        if (rect.width < 1.5 || rect.width > 36) continue;
+        if (rect.bottom < -40 || rect.top > vh + 40) continue;
+        const accent = getElementAccentColor(el);
+        if (!accent) continue;
+        const bonus = accent.kind === "green" ? 840 : accent.kind === "red" ? 780 : 620;
+        consider(el, `visual-${accent.kind}-cursor`, bonus, `${accent.kind}:${accent.raw}`);
+      }
+    }
+    return { hit: best, candidates };
   }
   function extractHorizontalSegmentsFromPathD(d) {
     const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g);
@@ -1379,25 +1541,25 @@ button.on {
     for (const svg of svgs) {
       for (const line of Array.from(svg.querySelectorAll("line"))) {
         const rect = line.getBoundingClientRect();
-        if (rect.width >= 35 && rect.height <= 3) {
+        if (rect.width >= 30 && rect.height <= 3) {
           ys.push(rect.top + rect.height / 2);
         }
       }
-      for (const r of Array.from(svg.querySelectorAll("rect"))) {
+      for (const r of Array.from(svg.querySelectorAll("rect, use"))) {
         const rect = r.getBoundingClientRect();
-        if (rect.width >= 35 && rect.height > 0 && rect.height <= 2.8) {
+        if (rect.width >= 30 && rect.height > 0 && rect.height <= 3) {
           ys.push(rect.top + rect.height / 2);
         }
       }
       for (const p of Array.from(svg.querySelectorAll("path"))) {
         const rect = p.getBoundingClientRect();
-        if (rect.width < 35) continue;
+        if (rect.width < 30) continue;
         if (rect.height <= 3) {
           ys.push(rect.top + rect.height / 2);
           continue;
         }
         const d = p.getAttribute("d");
-        if (!d || d.length > 8e3) continue;
+        if (!d || d.length > 12e3) continue;
         const segs = extractHorizontalSegmentsFromPathD(d);
         if (segs.length === 0) continue;
         const ctm = p.getScreenCTM();
@@ -1406,7 +1568,7 @@ button.on {
             const sx1 = ctm.a * seg.x1 + ctm.c * seg.y + ctm.e;
             const sx2 = ctm.a * seg.x2 + ctm.c * seg.y + ctm.e;
             const sy = ctm.b * seg.x1 + ctm.d * seg.y + ctm.f;
-            if (Math.abs(sx2 - sx1) >= 35) {
+            if (Math.abs(sx2 - sx1) >= 30) {
               ys.push(sy);
             }
           }
@@ -1433,7 +1595,7 @@ button.on {
     let i = 0;
     while (i < ys.length - 3) {
       const gap = ys[i + 1] - ys[i];
-      if (gap < 6 || gap > 30) {
+      if (gap < 5 || gap > 32) {
         i++;
         continue;
       }
@@ -1441,7 +1603,7 @@ button.on {
       let j = i + 2;
       while (j < ys.length && group.length < 8) {
         const nextGap = ys[j] - group[group.length - 1];
-        if (Math.abs(nextGap - gap) <= Math.max(2.2, gap * 0.22)) {
+        if (Math.abs(nextGap - gap) <= Math.max(2.2, gap * 0.24)) {
           group.push(ys[j]);
           j++;
         } else {
@@ -1473,34 +1635,54 @@ button.on {
     }
     return null;
   }
+  function collectTextEntries(svgs) {
+    const entries = [];
+    for (const svg of svgs) {
+      for (const el of Array.from(svg.querySelectorAll("text"))) {
+        const tspans = Array.from(el.querySelectorAll("tspan"));
+        const fullRect = el.getBoundingClientRect();
+        if (tspans.length >= 2 && fullRect.width > 36) {
+          for (const ts of tspans) {
+            const text2 = (ts.textContent || "").trim();
+            if (!text2 || text2.length > 10) continue;
+            const rect = ts.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            entries.push({
+              text: text2,
+              cx: rect.left + rect.width / 2,
+              cy: rect.top + rect.height / 2,
+              rect
+            });
+          }
+          continue;
+        }
+        const text = (el.textContent || "").trim();
+        if (!text || text.length > 10) continue;
+        if (fullRect.width <= 0 || fullRect.height <= 0) continue;
+        entries.push({
+          text,
+          cx: fullRect.left + fullRect.width / 2,
+          cy: fullRect.top + fullRect.height / 2,
+          rect: fullRect
+        });
+      }
+    }
+    return entries;
+  }
   function parseTabRow(svgs) {
     const rawYs = collectHorizontalLineYs(svgs);
     const groups = findEquallySpacedStaffGroups(rawYs);
     if (groups.length === 0) return null;
-    const textEntries = [];
-    for (const svg of svgs) {
-      for (const el of Array.from(svg.querySelectorAll("text"))) {
-        const text = (el.textContent || "").trim();
-        if (!text || text.length > 10) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        textEntries.push({
-          text,
-          cx: rect.left + rect.width / 2,
-          cy: rect.top + rect.height / 2,
-          rect
-        });
-      }
-    }
+    const textEntries = collectTextEntries(svgs);
     let bestGroup = groups[0];
     let bestScore = -1;
     for (const g of groups) {
       const gap = (g[g.length - 1] - g[0]) / (g.length - 1);
-      const tol = gap * 0.45;
+      const tol = gap * 0.48;
       let fretHits = 0;
       for (const t of textEntries) {
         if (!parseFretText(t.text)) continue;
-        if (t.rect.height > gap * 1.9) continue;
+        if (t.rect.height > gap * 2.1) continue;
         if (g.some((sy) => Math.abs(t.cy - sy) <= tol)) {
           fretHits++;
         }
@@ -1513,13 +1695,13 @@ button.on {
     }
     const stringYs = bestGroup;
     const stringGap = (stringYs[stringYs.length - 1] - stringYs[0]) / Math.max(1, stringYs.length - 1);
-    const yTolerance = stringGap * 0.46;
+    const yTolerance = stringGap * 0.48;
     const pmRanges = [];
     const topY = stringYs[0];
     const bottomY = stringYs[stringYs.length - 1];
     for (const t of textEntries) {
-      if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 4.5) {
-        pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 160 });
+      if (/^p\.?\s*m\.?$/i.test(t.text) && t.cy < topY - 1 && t.cy > topY - stringGap * 5) {
+        pmRanges.push({ startX: t.rect.left - 8, endX: t.rect.right + 120 });
       }
     }
     if (pmRanges.length > 0) {
@@ -1528,7 +1710,7 @@ button.on {
           const dash = el.getAttribute("stroke-dasharray") || window.getComputedStyle(el).strokeDasharray;
           if (!dash || dash === "none") continue;
           const rect = el.getBoundingClientRect();
-          if (rect.height <= 4 && rect.top < topY && rect.top > topY - stringGap * 4.5) {
+          if (rect.height <= 6 && rect.top < topY && rect.top > topY - stringGap * 5) {
             for (const range of pmRanges) {
               if (rect.left <= range.endX && rect.right >= range.startX) {
                 range.endX = Math.max(range.endX, rect.right + 8);
@@ -1542,7 +1724,7 @@ button.on {
     for (const t of textEntries) {
       const parsed = parseFretText(t.text);
       if (!parsed) continue;
-      if (t.rect.height > stringGap * 1.95) continue;
+      if (t.rect.height > stringGap * 2.1) continue;
       let bestS = -1;
       let bestDist = Infinity;
       for (let s = 0; s < stringYs.length; s++) {
@@ -1566,7 +1748,7 @@ button.on {
       });
     }
     rawNotes.sort((a, b) => a.x - b.x);
-    const xThreshold = Math.max(9, stringGap * 0.7);
+    const xThreshold = Math.max(9, stringGap * 0.72);
     const beats = [];
     for (const item of rawNotes) {
       const last = beats[beats.length - 1];
@@ -1596,13 +1778,40 @@ button.on {
     };
   }
   function collectTabRows() {
+    const canvasCount = document.querySelectorAll("canvas").length;
     const allSvgs = Array.from(document.querySelectorAll("svg")).filter((svg) => {
       if (svg.closest("#sfg-overlay-host")) return false;
       const rect = svg.getBoundingClientRect();
       return rect.width >= 60 && rect.height >= 40;
     });
-    if (allSvgs.length === 0) return { rows: [], svgCount: 0 };
+    if (allSvgs.length === 0) {
+      return { rows: [], svgCount: 0, canvasCount, sampleSvgSummary: null };
+    }
+    const vh = window.innerHeight;
     const entries = allSvgs.map((svg) => ({ svg, rect: svg.getBoundingClientRect() })).sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const midEntry = entries.filter((e) => e.rect.bottom >= 0 && e.rect.top <= vh).sort((a, b) => Math.abs(a.rect.top - vh * 0.35) - Math.abs(b.rect.top - vh * 0.35))[0] ?? entries[0];
+    const sampleSvg = midEntry.svg;
+    const sampleTexts = Array.from(sampleSvg.querySelectorAll("text, tspan")).map((el) => (el.textContent || "").trim()).filter(Boolean).slice(0, 8);
+    const sampleSvgSummary = {
+      tag: "svg",
+      id: sampleSvg.id || "",
+      cls: classNameOf(sampleSvg).slice(0, 40),
+      rect: {
+        w: Math.round(midEntry.rect.width),
+        h: Math.round(midEntry.rect.height),
+        top: Math.round(midEntry.rect.top)
+      },
+      counts: {
+        line: sampleSvg.querySelectorAll("line").length,
+        path: sampleSvg.querySelectorAll("path").length,
+        rect: sampleSvg.querySelectorAll("rect").length,
+        text: sampleSvg.querySelectorAll("text").length,
+        tspan: sampleSvg.querySelectorAll("tspan").length,
+        use: sampleSvg.querySelectorAll("use").length,
+        g: sampleSvg.querySelectorAll("g").length
+      },
+      sampleTexts
+    };
     const svgGroups = [];
     for (const e of entries) {
       const lastGroup = svgGroups[svgGroups.length - 1];
@@ -1625,7 +1834,7 @@ button.on {
         rows.push(parsed);
       }
     }
-    return { rows, svgCount: allSvgs.length };
+    return { rows, svgCount: allSvgs.length, canvasCount, sampleSvgSummary };
   }
   function adjustTuningForStringCount(baseTuning, stringCount) {
     if (baseTuning.length === stringCount) return baseTuning;
@@ -1636,8 +1845,8 @@ button.on {
     return baseTuning.slice(0, stringCount);
   }
   function readSongsterrState(preferredTuning) {
-    const cursor = findActiveCursor();
-    const { rows, svgCount } = collectTabRows();
+    const { rows, svgCount, canvasCount, sampleSvgSummary } = collectTabRows();
+    const { hit: cursor, candidates: cursorCandidates } = findActiveCursor(rows);
     const emptyMute = analyzeSimpleMuteGuide(null, null, preferredTuning);
     if (rows.length === 0) {
       return {
@@ -1650,6 +1859,7 @@ button.on {
         stringCount: preferredTuning.length,
         diagnostics: {
           svgCount,
+          canvasCount,
           cursorFound: !!cursor,
           cursorStrategy: cursor?.strategy ?? "none",
           cursorRect: cursor ? {
@@ -1662,7 +1872,9 @@ button.on {
           stringCount: preferredTuning.length,
           beatCount: 0,
           currentBeatIndex: -1,
-          matchedTabLabel: false
+          matchedTabLabel: false,
+          sampleSvgSummary,
+          cursorCandidates
         }
       };
     }
@@ -1672,7 +1884,7 @@ button.on {
       let bestRowDist = Infinity;
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        const pad = r.stringGap * 3;
+        const pad = r.stringGap * 3.5;
         const inVert = cursor.bottom >= r.top - pad && cursor.top <= r.bottom + pad;
         const midDist = Math.abs(cursorMidY - (r.top + r.bottom) / 2);
         if (inVert && midDist < bestRowDist) {
@@ -1714,6 +1926,7 @@ button.on {
         stringCount,
         diagnostics: {
           svgCount,
+          canvasCount,
           cursorFound: !!cursor,
           cursorStrategy: cursor?.strategy ?? "none",
           cursorRect: cursor ? {
@@ -1726,7 +1939,9 @@ button.on {
           stringCount,
           beatCount: 0,
           currentBeatIndex: -1,
-          matchedTabLabel: true
+          matchedTabLabel: true,
+          sampleSvgSummary,
+          cursorCandidates
         }
       };
     }
@@ -1736,7 +1951,7 @@ button.on {
       let directDist = Infinity;
       for (let i = 0; i < activeRowBeatCount; i++) {
         const dist = Math.abs(activeRow.beats[i].x - cursor.x);
-        if (dist <= 16 && dist < directDist) {
+        if (dist <= 18 && dist < directDist) {
           directDist = dist;
           directHit = i;
         }
@@ -1746,7 +1961,7 @@ button.on {
       } else {
         let passedIdx = -1;
         for (let i = 0; i < activeRowBeatCount; i++) {
-          if (activeRow.beats[i].x <= cursor.x + 6) {
+          if (activeRow.beats[i].x <= cursor.x + 8) {
             passedIdx = i;
           }
         }
@@ -1774,6 +1989,7 @@ button.on {
       stringCount,
       diagnostics: {
         svgCount,
+        canvasCount,
         cursorFound: !!cursor,
         cursorStrategy: cursor?.strategy ?? "none",
         cursorRect: cursor ? {
@@ -1786,17 +2002,22 @@ button.on {
         stringCount,
         beatCount: activeRowBeatCount,
         currentBeatIndex: currentIdx,
-        matchedTabLabel: true
+        matchedTabLabel: true,
+        sampleSvgSummary,
+        cursorCandidates
       }
     };
   }
-  const STORAGE_KEY = "sfg_overlay_settings_v1";
+  const STORAGE_KEY = "sfg_overlay_settings_v2";
   const DEFAULT_SETTINGS = {
     minimized: false,
     showNext: true,
     showMuteGuide: true,
-    compact: false,
+    compact: true,
     translucent: false,
+    dockPosition: "top",
+    floatX: 20,
+    floatY: 20,
     tuningKey: "std",
     showDiagnostics: false,
     demoIndex: -1

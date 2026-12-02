@@ -17,6 +17,10 @@ export interface OverlaySettings {
   showMuteGuide: boolean;
   compact: boolean;
   translucent: boolean;
+  /** 表示位置: top=画面上固定 (Songsterr コントロールパネル非干渉), bottom=画面下左寄せ, float=ドラッグ自由移動 */
+  dockPosition: 'top' | 'bottom' | 'float';
+  floatX: number;
+  floatY: number;
   tuningKey: 'std' | 'dropd' | 'eb' | 'bass';
   showDiagnostics: boolean;
   demoIndex: number; // -1 = 実画面連動, 0..N = デモコードプレビュー
@@ -92,18 +96,44 @@ const OVERLAY_CSS = `
 
 .dock {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
   z-index: 2147483640;
   background: rgba(24, 27, 34, 0.96);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border-top: 1px solid #353c4c;
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.55);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
   color: #e6e8ee;
   transition: background 0.15s ease;
+}
+.dock.pos-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  border-bottom: 1px solid #353c4c;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.dock.pos-bottom {
+  bottom: 0;
+  left: 0;
+  right: 310px;
+  border-top: 1px solid #353c4c;
+  border-right: 1px solid #353c4c;
+  border-top-right-radius: 12px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.dock.pos-float {
+  width: min(860px, calc(100vw - 24px));
+  border: 1px solid #454e63;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.dock.pos-float .bar {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.dock.pos-float .bar:active {
+  cursor: grabbing;
 }
 .dock.translucent {
   background: rgba(18, 21, 28, 0.72);
@@ -435,14 +465,14 @@ button.on {
 
 .fab {
   position: fixed;
-  right: 14px;
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  right: 16px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
   z-index: 2147483640;
   background: #f5c518;
   color: #111;
   border: none;
   border-radius: 999px;
-  padding: 10px 16px;
+  padding: 9px 15px;
   font-weight: 800;
   font-size: 13px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
@@ -450,6 +480,13 @@ button.on {
 }
 
 /* iPad 縦向き / 狭幅対応 */
+@media (max-width: 960px) {
+  .dock.pos-bottom {
+    right: 0;
+    border-right: none;
+    border-top-right-radius: 0;
+  }
+}
 @media (max-width: 820px) {
   .body {
     flex-wrap: wrap;
@@ -484,6 +521,7 @@ export class OverlayUI {
   private settings: OverlaySettings;
   private lastRenderKey = '';
   private lastSnapshot: SongsterrReadSnapshot | null = null;
+  private dragState: { startX: number; startY: number; origX: number; origY: number } | null = null;
 
   constructor(initial: OverlaySettings, private onSettingsChange: (s: OverlaySettings) => void) {
     this.settings = { ...initial };
@@ -500,6 +538,9 @@ export class OverlayUI {
 
     this.rootEl.addEventListener('click', (e) => this.handleClick(e));
     this.rootEl.addEventListener('change', (e) => this.handleChange(e));
+    this.rootEl.addEventListener('pointerdown', (e) => this.handlePointerDown(e));
+    window.addEventListener('pointermove', (e) => this.handlePointerMove(e));
+    window.addEventListener('pointerup', () => this.handlePointerUp());
 
     document.documentElement.appendChild(this.host);
   }
@@ -662,19 +703,31 @@ export class OverlayUI {
         ? `<div class="chips-bar"><span class="chips-label">押さえ方:</span>${chips.join('')}</div>`
         : '';
 
+    const posLabel =
+      this.settings.dockPosition === 'top'
+        ? '⬆ 上固定'
+        : this.settings.dockPosition === 'bottom'
+        ? '⬇ 下(左寄)'
+        : '✋ 自由移動';
+    const floatStyle =
+      this.settings.dockPosition === 'float'
+        ? `style="left:${Math.max(8, Math.min(window.innerWidth - 180, this.settings.floatX))}px;top:${Math.max(8, Math.min(window.innerHeight - 100, this.settings.floatY))}px"`
+        : '';
+
     this.rootEl.innerHTML = `
-      <div class="dock ${this.settings.compact ? 'compact' : ''} ${this.settings.translucent ? 'translucent' : ''}">
+      <div class="dock pos-${this.settings.dockPosition} ${this.settings.compact ? 'compact' : ''} ${this.settings.translucent ? 'translucent' : ''}" ${floatStyle}>
         <div class="bar">
-          <span class="brand">🎸 Finger Guide</span>
+          <span class="brand">${this.settings.dockPosition === 'float' ? '✥ ' : ''}🎸 Finger Guide</span>
           ${statusBadge}
           <div class="controls">
             <select data-action="tuning" aria-label="チューニング">${tuningOptions}</select>
+            <button data-action="cycle-pos" title="配置切替 (上固定 / 下左寄せ / ドラッグ自由移動)">${posLabel}</button>
             <button class="${this.settings.showNext ? 'on' : ''}" data-action="toggle-next">次の指</button>
             <button class="${this.settings.showMuteGuide ? 'on' : ''}" data-action="toggle-mute">🔇 ミュート</button>
             <button class="${this.settings.translucent ? 'on' : ''}" data-action="toggle-trans">半透明</button>
             <button class="${this.settings.compact ? 'on' : ''}" data-action="toggle-compact">${this.settings.compact ? '標準サイズ' : 'コンパクト'}</button>
             <button class="${this.settings.showDiagnostics ? 'on' : ''}" data-action="toggle-diag">🔧 診断</button>
-            <button data-action="toggle-min">▼ 隠す</button>
+            <button data-action="toggle-min">▲ 隠す</button>
           </div>
         </div>
         ${chipsBarHtml}
@@ -718,6 +771,10 @@ export class OverlayUI {
       this.settings = { ...this.settings, compact: !this.settings.compact };
     } else if (action === 'toggle-trans') {
       this.settings = { ...this.settings, translucent: !this.settings.translucent };
+    } else if (action === 'cycle-pos') {
+      const order: OverlaySettings['dockPosition'][] = ['top', 'float', 'bottom'];
+      const nextPos = order[(order.indexOf(this.settings.dockPosition) + 1) % order.length];
+      this.settings = { ...this.settings, dockPosition: nextPos };
     } else if (action === 'toggle-diag') {
       this.settings = { ...this.settings, showDiagnostics: !this.settings.showDiagnostics };
     } else if (action === 'cycle-demo') {
@@ -753,6 +810,39 @@ export class OverlayUI {
     };
     this.onSettingsChange(this.settings);
     if (this.lastSnapshot) this.update(this.lastSnapshot, true);
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    if (this.settings.dockPosition !== 'float') return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('button, select, input, a')) return;
+    if (!target.closest('.bar')) return;
+    this.dragState = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: this.settings.floatX,
+      origY: this.settings.floatY,
+    };
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (!this.dragState) return;
+    const dx = e.clientX - this.dragState.startX;
+    const dy = e.clientY - this.dragState.startY;
+    const nextX = Math.max(8, Math.min(window.innerWidth - 180, Math.round(this.dragState.origX + dx)));
+    const nextY = Math.max(8, Math.min(window.innerHeight - 100, Math.round(this.dragState.origY + dy)));
+    this.settings = { ...this.settings, floatX: nextX, floatY: nextY };
+    const dock = this.rootEl.querySelector<HTMLElement>('.dock');
+    if (dock) {
+      dock.style.left = `${nextX}px`;
+      dock.style.top = `${nextY}px`;
+    }
+  }
+
+  private handlePointerUp(): void {
+    if (!this.dragState) return;
+    this.dragState = null;
+    this.onSettingsChange(this.settings);
   }
 
   public destroy(): void {

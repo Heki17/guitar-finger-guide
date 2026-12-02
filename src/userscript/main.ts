@@ -1,14 +1,17 @@
 import { OverlayUI, type OverlaySettings } from './overlayUi';
 import { readSongsterrState } from './songsterrDomReader';
 
-const STORAGE_KEY = 'sfg_overlay_settings_v1';
+const STORAGE_KEY = 'sfg_overlay_settings_v2';
 
 const DEFAULT_SETTINGS: OverlaySettings = {
   minimized: false,
   showNext: true,
   showMuteGuide: true,
-  compact: false,
+  compact: true,
   translucent: false,
+  dockPosition: 'top',
+  floatX: 20,
+  floatY: 20,
   tuningKey: 'std',
   showDiagnostics: false,
   demoIndex: -1,
